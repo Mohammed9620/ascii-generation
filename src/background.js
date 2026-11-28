@@ -1,5 +1,5 @@
-const GLYPHS = '0123456789.:-+*/=<>{}[]#%@&$';
-const BASE_GLYPHS = '01.:-+=';
+const ACTIVE_GLYPHS = '0123456789.:-+*/=<>{}#%';
+const SOFT_GLYPHS = '.:;-=+*#%01';
 
 export function createAsciiBackground(canvas) {
   const ctx = canvas.getContext('2d', { alpha: true });
@@ -16,7 +16,7 @@ export function createAsciiBackground(canvas) {
   let rows = 0;
   let cellW = 24;
   let cellH = 26;
-  let fontSize = 14;
+  let fontSize = 13;
   let qualityTier = isWeakDevice ? 1 : 0; // 0 = normal, 1 = light, 2 = ultra-light
 
   let energy = new Float32Array(0);
@@ -28,7 +28,7 @@ export function createAsciiBackground(canvas) {
   let rafId = 0;
   let lastTs = 0;
   let frameAccumulator = 0;
-  let frameTimeEma = 16;
+  let frameTimeEma = 14;
   let slowFrames = 0;
   let targetFps = isWeakDevice ? 30 : 45;
   let reducedMotion = reduceMotionQuery.matches;
@@ -78,11 +78,11 @@ export function createAsciiBackground(canvas) {
 
     const maxCells = getMaxCells();
     const minSpacing = Math.sqrt((width * height) / maxCells);
-    const baseSpacing = Math.max(22, Math.min(36, Math.ceil(minSpacing)));
+    const baseSpacing = Math.max(22, Math.min(34, Math.ceil(minSpacing)));
 
     cellW = baseSpacing;
     cellH = Math.round(baseSpacing * 1.12);
-    fontSize = Math.max(11, Math.min(16, Math.round(cellW * 0.56)));
+    fontSize = Math.max(11, Math.min(15, Math.round(cellW * 0.52)));
 
     cols = Math.max(12, Math.ceil(width / cellW));
     rows = Math.max(8, Math.ceil(height / cellH));
@@ -93,12 +93,11 @@ export function createAsciiBackground(canvas) {
     phase = new Float32Array(total);
     scrambleTick = new Float32Array(total);
 
-    // Deterministic visual distribution across cells on resize
     let s = 1337;
     for (let i = 0; i < total; i++) {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
-      charIdx[i] = s % BASE_GLYPHS.length;
-      phase[i] = ((s >>> 8) & 0xff) / 255 * Math.PI * 2;
+      charIdx[i] = s % ACTIVE_GLYPHS.length;
+      phase[i] = (((s >>> 8) & 0xff) / 255) * Math.PI * 2;
       scrambleTick[i] = 0;
     }
 
@@ -108,12 +107,46 @@ export function createAsciiBackground(canvas) {
     ctx.font = `500 ${fontSize}px "Cascadia Code", "JetBrains Mono", Consolas, monospace`;
   }
 
+  function drawCellGrid() {
+    // Crisp device-pixel architectural cell grid (inspired by soft ASCII canvas craft)
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.strokeStyle = 'rgba(170, 210, 255, 0.055)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let c = 0; c <= cols; c++) {
+      const x = Math.round(c * cellW * dpr) + 0.5;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, canvas.height);
+    }
+    for (let r = 0; r <= rows; r++) {
+      const y = Math.round(r * cellH * dpr) + 0.5;
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function computeAmbientField(nx, ny, tSec) {
+    // Organic flowing aurora-like ASCII ribbon waves gliding behind the liquid glass
+    const w1 = Math.sin(nx * 4.8 - ny * 2.4 + tSec * 0.34);
+    const w2 = Math.cos(nx * 2.6 + ny * 4.2 - tSec * 0.27);
+    const w3 = Math.sin((nx + ny) * 3.4 + Math.sin(tSec * 0.22 + nx * 2.1) * 1.15 - tSec * 0.24);
+    const combined = (w1 * 0.42 + w2 * 0.33 + w3 * 0.25) * 0.5 + 0.5;
+
+    // Gentle center-band bias so soft luminous ribbons pass smoothly behind the glass bar
+    const band = Math.exp(-Math.pow((ny - 0.50) / 0.38, 2));
+    const ridge = Math.max(0, (combined - 0.54) / 0.46);
+    return Math.min(1, ridge * ridge * (0.55 + band * 0.65));
+  }
+
   function disturbSegment(x0, y0, x1, y1, speedNorm) {
     if (reducedMotion || cols === 0 || rows === 0) return;
 
-    const radius = 64 + speedNorm * 140;
+    const radius = 68 + speedNorm * 130;
     const radiusSq = radius * radius;
-    const boost = 0.42 + speedNorm * 0.72;
+    const boost = 0.44 + speedNorm * 0.64;
     const dx = x1 - x0;
     const dy = y1 - y0;
     const dist = Math.hypot(dx, dy);
@@ -147,8 +180,8 @@ export function createAsciiBackground(canvas) {
           if (nextEnergy > energy[idx]) {
             energy[idx] = Math.min(1, nextEnergy);
           }
-          if (falloff > 0.25 && Math.random() < 0.28 + speedNorm * 0.42) {
-            charIdx[idx] = (Math.random() * GLYPHS.length) | 0;
+          if (falloff > 0.25 && Math.random() < 0.22 + speedNorm * 0.34) {
+            charIdx[idx] = (Math.random() * ACTIVE_GLYPHS.length) | 0;
           }
         }
       }
@@ -167,8 +200,8 @@ export function createAsciiBackground(canvas) {
     const ease = 1 - Math.pow(1 - p, 3);
     const cx = (pulse.originX + (pulse.targetX - pulse.originX) * ease) * width;
     const cy = (pulse.originY + (pulse.targetY - pulse.originY) * ease) * height;
-    const bandRadius = 110 + (1 - p) * 160;
-    const strength = Math.sin(p * Math.PI) * 0.92;
+    const bandRadius = 115 + (1 - p) * 155;
+    const strength = Math.sin(p * Math.PI) * 0.85;
 
     const minCol = Math.max(0, Math.floor((cx - bandRadius) / cellW));
     const maxCol = Math.min(cols - 1, Math.ceil((cx + bandRadius) / cellW));
@@ -190,24 +223,143 @@ export function createAsciiBackground(canvas) {
         if (nextE > energy[idx]) {
           energy[idx] = Math.min(1, nextE);
         }
-        if (f > 0.35 && Math.random() < 0.24) {
-          charIdx[idx] = (Math.random() * GLYPHS.length) | 0;
+        if (f > 0.35 && Math.random() < 0.2) {
+          charIdx[idx] = (Math.random() * ACTIVE_GLYPHS.length) | 0;
         }
       }
     }
   }
 
-  function drawStaticReduced() {
+  function paintScene(tSec, dt, isStatic) {
     ctx.clearRect(0, 0, width, height);
-    ctx.fillStyle = 'rgba(56, 189, 248, 0.085)';
+    drawCellGrid();
+
+    const decayRate = isStatic ? 1 : Math.exp(-dt * 2.2);
+    const padX = 1.5;
+    const padY = 1.5;
+    const boxW = Math.max(4, cellW - padX * 2);
+    const boxH = Math.max(4, cellH - padY * 2);
+
+    const tileWhisper = [];
+    const tileSoft = [];
+    const tileBright = [];
+    const glyphAmbient = [];
+    const glyphMid = [];
+    const glyphHigh = [];
+    const glyphPeak = [];
+
     for (let r = 0; r < rows; r++) {
       const y = (r + 0.5) * cellH;
+      const cellTop = r * cellH + padY;
+      const ny = (r + 0.5) / rows;
       const rowOffset = r * cols;
+
       for (let c = 0; c < cols; c++) {
-        const ch = BASE_GLYPHS[charIdx[rowOffset + c] % BASE_GLYPHS.length];
-        ctx.fillText(ch, (c + 0.5) * cellW, y);
+        const idx = rowOffset + c;
+        let e = isStatic ? 0 : energy[idx] * decayRate;
+        if (e < 0.008) e = 0;
+        energy[idx] = e;
+
+        const x = (c + 0.5) * cellW;
+        const cellLeft = c * cellW + padX;
+        const nx = (c + 0.5) / cols;
+
+        const amb = computeAmbientField(nx, ny, tSec);
+        const total = Math.min(1, Math.max(e, amb * 0.80));
+
+        if (!isStatic && e > 0.08) {
+          scrambleTick[idx] += dt * (3 + e * 11);
+          if (scrambleTick[idx] >= 1) {
+            scrambleTick[idx] = 0;
+            charIdx[idx] = (charIdx[idx] + 1 + ((Math.random() * 4) | 0)) % ACTIVE_GLYPHS.length;
+          }
+        }
+
+        if (total < 0.08) {
+          const gentle = Math.sin((isStatic ? 0 : tSec * 0.55) + phase[idx]);
+          if (gentle > 0.48) {
+            glyphAmbient.push(SOFT_GLYPHS[charIdx[idx] % 3], x, y);
+          }
+          continue;
+        }
+
+        if (e > 0.45 || total > 0.66) {
+          tileBright.push(cellLeft, cellTop);
+        } else if (total > 0.36) {
+          tileSoft.push(cellLeft, cellTop);
+        } else if (total > 0.16) {
+          tileWhisper.push(cellLeft, cellTop);
+        }
+
+        const ch =
+          e > 0.14
+            ? ACTIVE_GLYPHS[charIdx[idx] % ACTIVE_GLYPHS.length]
+            : SOFT_GLYPHS[(Math.floor(total * (SOFT_GLYPHS.length - 1)) + (charIdx[idx] % 2)) % SOFT_GLYPHS.length];
+
+        if (e > 0.62 || total > 0.86) {
+          glyphPeak.push(ch, x, y);
+        } else if (e > 0.28 || total > 0.48) {
+          glyphHigh.push(ch, x, y);
+        } else {
+          glyphMid.push(ch, x, y);
+        }
       }
     }
+
+    // Soft 3-tier tinted cell blocks for smooth luminous depth behind the liquid glass
+    if (tileWhisper.length > 0) {
+      ctx.fillStyle = 'rgba(56, 152, 236, 0.065)';
+      for (let i = 0; i < tileWhisper.length; i += 2) {
+        ctx.fillRect(tileWhisper[i], tileWhisper[i + 1], boxW, boxH);
+      }
+    }
+
+    if (tileSoft.length > 0) {
+      ctx.fillStyle = 'rgba(66, 174, 255, 0.145)';
+      for (let i = 0; i < tileSoft.length; i += 2) {
+        ctx.fillRect(tileSoft[i], tileSoft[i + 1], boxW, boxH);
+      }
+    }
+
+    if (tileBright.length > 0) {
+      ctx.fillStyle = 'rgba(92, 200, 255, 0.26)';
+      for (let i = 0; i < tileBright.length; i += 2) {
+        ctx.fillRect(tileBright[i], tileBright[i + 1], boxW, boxH);
+      }
+    }
+
+    // Crisp layered ASCII glyphs
+    if (glyphAmbient.length > 0) {
+      ctx.fillStyle = 'rgba(155, 198, 245, 0.16)';
+      for (let i = 0; i < glyphAmbient.length; i += 3) {
+        ctx.fillText(glyphAmbient[i], glyphAmbient[i + 1], glyphAmbient[i + 2]);
+      }
+    }
+
+    if (glyphMid.length > 0) {
+      ctx.fillStyle = 'rgba(116, 196, 255, 0.46)';
+      for (let i = 0; i < glyphMid.length; i += 3) {
+        ctx.fillText(glyphMid[i], glyphMid[i + 1], glyphMid[i + 2]);
+      }
+    }
+
+    if (glyphHigh.length > 0) {
+      ctx.fillStyle = 'rgba(165, 228, 255, 0.78)';
+      for (let i = 0; i < glyphHigh.length; i += 3) {
+        ctx.fillText(glyphHigh[i], glyphHigh[i + 1], glyphHigh[i + 2]);
+      }
+    }
+
+    if (glyphPeak.length > 0) {
+      ctx.fillStyle = 'rgba(235, 249, 255, 0.96)';
+      for (let i = 0; i < glyphPeak.length; i += 3) {
+        ctx.fillText(glyphPeak[i], glyphPeak[i + 1], glyphPeak[i + 2]);
+      }
+    }
+  }
+
+  function drawStaticReduced() {
+    paintScene(1.2, 0, true);
   }
 
   function renderFrame(ts, dt) {
@@ -218,80 +370,12 @@ export function createAsciiBackground(canvas) {
       return;
     }
 
-    // Smooth decay of pointer speed when stationary
     if (ts - pointer.lastMoveTs > 60) {
       pointer.speed *= Math.max(0, 1 - dt * 6);
     }
 
     applyGenerationPulse(dt);
-
-    ctx.clearRect(0, 0, width, height);
-
-    const tSec = ts * 0.001;
-    const decayRate = Math.exp(-dt * 2.65);
-
-    // Batch base dim cells in one fillStyle pass, active cells in bright neon tiers
-    ctx.fillStyle = 'rgba(38, 138, 214, 0.095)';
-    const tierMid = [];
-    const tierHigh = [];
-    const tierPeak = [];
-
-    for (let r = 0; r < rows; r++) {
-      const y = (r + 0.5) * cellH;
-      const rowOffset = r * cols;
-
-      for (let c = 0; c < cols; c++) {
-        const idx = rowOffset + c;
-        let e = energy[idx] * decayRate;
-        if (e < 0.008) e = 0;
-        energy[idx] = e;
-
-        const x = (c + 0.5) * cellW;
-        if (e === 0) {
-          const shimmer = 0.5 + 0.5 * Math.sin(tSec * 0.75 + phase[idx]);
-          if (shimmer > 0.22) {
-            ctx.fillText(BASE_GLYPHS[charIdx[idx] % BASE_GLYPHS.length], x, y);
-          }
-          continue;
-        }
-
-        scrambleTick[idx] += dt * (4 + e * 14);
-        if (scrambleTick[idx] >= 1) {
-          scrambleTick[idx] = 0;
-          charIdx[idx] = (charIdx[idx] + 1 + ((Math.random() * 5) | 0)) % GLYPHS.length;
-        }
-
-        const ch = GLYPHS[charIdx[idx] % GLYPHS.length];
-        if (e > 0.68) {
-          tierPeak.push(ch, x, y);
-        } else if (e > 0.30) {
-          tierHigh.push(ch, x, y);
-        } else {
-          tierMid.push(ch, x, y);
-        }
-      }
-    }
-
-    if (tierMid.length > 0) {
-      ctx.fillStyle = 'rgba(14, 165, 233, 0.34)';
-      for (let i = 0; i < tierMid.length; i += 3) {
-        ctx.fillText(tierMid[i], tierMid[i + 1], tierMid[i + 2]);
-      }
-    }
-
-    if (tierHigh.length > 0) {
-      ctx.fillStyle = 'rgba(56, 189, 248, 0.68)';
-      for (let i = 0; i < tierHigh.length; i += 3) {
-        ctx.fillText(tierHigh[i], tierHigh[i + 1], tierHigh[i + 2]);
-      }
-    }
-
-    if (tierPeak.length > 0) {
-      ctx.fillStyle = 'rgba(165, 243, 252, 0.94)';
-      for (let i = 0; i < tierPeak.length; i += 3) {
-        ctx.fillText(tierPeak[i], tierPeak[i + 1], tierPeak[i + 2]);
-      }
-    }
+    paintScene(ts * 0.001, dt, false);
 
     // Adaptive downgrade on weak devices if render budget is exceeded
     const renderMs = performance.now() - startMs;
@@ -349,7 +433,7 @@ export function createAsciiBackground(canvas) {
     pointer.lastMoveTs = now;
 
     const dist = Math.hypot(pointer.x - pointer.prevX, pointer.y - pointer.prevY);
-    const instSpeed = (dist / dtMs) * 1000; // px/sec
+    const instSpeed = (dist / dtMs) * 1000;
     pointer.speed = pointer.speed * 0.6 + instSpeed * 0.4;
     const speedNorm = Math.min(1, pointer.speed / 1400);
 
@@ -424,6 +508,7 @@ export function createAsciiBackground(canvas) {
     if (reducedMotion) {
       drawStaticReduced();
     } else {
+      paintScene(0, 0, false);
       lastTs = 0;
       rafId = window.requestAnimationFrame(loop);
     }

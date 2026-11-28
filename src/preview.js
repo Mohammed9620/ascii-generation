@@ -98,7 +98,7 @@ export function mountPreview(container, scene, initialConfig) {
     const cssW = state.cols * cellW;
     const cssH = state.rows * cellH;
 
-    ctx.fillStyle = '#02060d';
+    ctx.fillStyle = '#0b1220';
     ctx.fillRect(0, 0, cssW, cssH);
 
     const { cols, rows, chars, tones, rgbs } = state.buf;
