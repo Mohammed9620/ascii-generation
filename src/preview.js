@@ -4,8 +4,8 @@ import { SIZE_PRESETS, COLOR_THEMES, CHARSETS } from './panel.js';
 export function createSceneState(scene, config) {
   const preset = SIZE_PRESETS[config.size] || SIZE_PRESETS.medium;
   const charsetObj = CHARSETS[config.charset] || CHARSETS.classic;
-  const cols = preset.cols;
-  const rows = preset.rows;
+  const cols = scene.id === 'image' && scene.imageData ? scene.imageData.cols : preset.cols;
+  const rows = scene.id === 'image' && scene.imageData ? scene.imageData.rows : preset.rows;
 
   const buf = createBuffer(cols, rows);
   if (scene.type === 'image') {
@@ -235,9 +235,10 @@ export function mountPreview(container, scene, initialConfig) {
     updateConfig(nextConfig) {
       const sizeChanged = nextConfig.size !== config.size;
       const seedChanged = nextConfig.seed !== config.seed;
+      const imageRebaked = scene.id === 'image' && (sizeChanged || nextConfig.charset !== config.charset);
       config = { ...nextConfig };
 
-      if (sizeChanged || seedChanged) {
+      if (sizeChanged || seedChanged || imageRebaked) {
         state = createSceneState(scene, config);
         simTime = 0;
         resizeCanvas();
