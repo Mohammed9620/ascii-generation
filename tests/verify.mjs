@@ -129,7 +129,8 @@ assert.equal(EFFECTS.length, 6, 'Expected 6 effects');
 const exactCases = [
   ['fish', 'fish'], ['FISH', 'fish'], ['swimming fish', 'fish'], ['سمكة', 'fish'],
   ['candle', 'candle'], ['شمعة', 'candle'], ['butterfly', 'butterfly'], ['فراشة', 'butterfly'],
-  ['eye', 'eye'], ['عين', 'eye'], ['cat', 'cat'], ['قطة', 'cat'],
+  ['eye', 'eye'], ['eyes', 'eye'], ['iris', 'eye'], ['pupil', 'eye'], ['blink', 'eye'],
+  ['عين', 'eye'], ['عيون', 'eye'], ['cat', 'cat'], ['قطة', 'cat'],
   ['dog', 'dog'], ['كلب', 'dog'], ['rocket', 'rocket'], ['صاروخ', 'rocket'],
   ['heart', 'heart'], ['قلب', 'heart'], ['tree', 'tree'], ['شجرة', 'tree'],
   ['car', 'car'], ['سيارة', 'car'], ['fire', 'fire'], ['نار', 'fire'],
@@ -212,6 +213,78 @@ for (const scene of allScenes) {
   );
 }
 
+// Eye multi-phase timeline: slit -> open -> blink -> iris zoom -> pupil fill -> space dissolve -> loop reset + reduced motion
+{
+  const eye = TEMPLATES.find((s) => s.id === 'eye');
+  const cfg = { ...eye.defaults, seed: 2026 };
+  const renderEye = (time, extraCfg = {}) => {
+    const st = createSceneState(eye, { ...cfg, ...extraCfg });
+    eye.render(time, dt, st.cols, st.rows, st);
+    return { text: bufferToText(st.buf), buf: st.buf, metrics: measureFrame(bufferToText(st.buf)) };
+  };
+
+  const fSlit = renderEye(0.0);
+  const fOpen = renderEye(2.5);
+  const fBlink = renderEye(3.82);
+  const fIris = renderEye(8.6);
+  const fPupil = renderEye(11.4);
+  const fSpace = renderEye(14.5);
+  const fReset = renderEye(17.95);
+
+  const midIdx = Math.floor(fOpen.buf.rows / 2) * fOpen.buf.cols + Math.floor(fOpen.buf.cols / 2);
+
+  // Slit -> open transitions cleanly and opens central pupil aperture
+  assert.ok(fSlit.metrics.count >= 600, `Eye slit frame too sparse (${fSlit.metrics.count})`);
+  assert.ok(fOpen.metrics.count >= 700, `Eye open frame too sparse (${fOpen.metrics.count})`);
+  assert.equal(fOpen.buf.chars[midIdx], ' ', 'Open eye center should be dark pupil void');
+  assert.ok(frameDiffCells(fSlit.text, fOpen.text) >= 180, 'Eye did not visibly open from slit');
+
+  // Blink reads as eyelid closure, not eye disappearing
+  assert.ok(fBlink.metrics.count >= 600 && fBlink.metrics.bboxH >= 18, `Eye blink collapsed/disappeared (${fBlink.metrics.count} cells)`);
+  assert.ok(frameDiffCells(fOpen.text, fBlink.text) >= 180, 'Eye blink did not close eyelids noticeably');
+
+  // Iris zoom expands radial iris across frame before diving into black pupil
+  assert.ok(frameDiffCells(fOpen.text, fIris.text) >= 300, 'Eye iris zoom did not scale significantly');
+  assert.equal(fIris.buf.chars[midIdx], ' ', 'Iris zoom center should remain dark pupil');
+
+  // Pupil fill fills scene with dark pupil void + small central reflection
+  assert.ok(
+    fPupil.metrics.count >= 2 && fPupil.metrics.count <= 55,
+    `Pupil fill should be dark void with small central reflection (got ${fPupil.metrics.count} active cells)`
+  );
+  assert.ok(
+    Math.hypot(fPupil.metrics.cx - fPupil.buf.cols * 0.5, fPupil.metrics.cy - fPupil.buf.rows * 0.5) < 3.5,
+    'Pupil fill reflection should remain centered'
+  );
+  assert.ok(/[@*+]/.test(fPupil.text), 'Pupil fill missing central reflection glyph');
+
+  // Space dissolve: starfield with sparkles + soft pink/red central glow
+  assert.ok(fSpace.metrics.count >= 180, `Space dissolve too sparse (${fSpace.metrics.count})`);
+  assert.ok(fSpace.text.includes('*') && fSpace.text.includes('+'), 'Space dissolve missing starfield sparkles');
+  assert.ok(frameDiffCells(fPupil.text, fSpace.text) >= 150, 'Space dissolve did not emerge from pupil');
+  const centerRgb = fSpace.buf.rgbs[midIdx];
+  assert.ok(
+    centerRgb && centerRgb[0] >= 180 && centerRgb[0] > centerRgb[1] + 40,
+    `Space central glow missing soft pink/red colour (got ${JSON.stringify(centerRgb)})`
+  );
+
+  // Seamless loop wrap back to closed/slit eye
+  const wrapDiff = frameDiffCells(fSlit.text, fReset.text);
+  assert.ok(wrapDiff <= 12, `Eye loop wrap has hard jump (${wrapDiff} cells differ between 17.95s and 0.0s)`);
+
+  // Reduced-motion mode: calm near-static open eye, no strong zoom or space dissolve
+  const rm0 = renderEye(0.0, { reducedMotion: true });
+  const rmZoom = renderEye(8.6, { reducedMotion: true });
+  const rmSpace = renderEye(14.5, { reducedMotion: true });
+  assert.equal(rm0.buf.chars[midIdx], ' ', 'Reduced-motion eye should render open at t=0');
+  assert.equal(rm0.text, rmZoom.text, 'Reduced-motion eye should not zoom');
+  assert.equal(rm0.text, rmSpace.text, 'Reduced-motion eye should not dissolve to space');
+
+  console.log(
+    `  [lifecycle] eye      slit=${fSlit.metrics.count} open=${fOpen.metrics.count} blink=${fBlink.metrics.count} iris=${fIris.metrics.count} pupil=${fPupil.metrics.count} space=${fSpace.metrics.count} wrapDiff=${wrapDiff}`
+  );
+}
+
 // Rain/Fire/Waves field motion evidence
 for (const id of ['fire', 'rain', 'waves']) {
   const eff = EFFECTS.find((e) => e.id === id);
@@ -261,8 +334,8 @@ try {
     assert.equal(pyFrame0, jsFrame0, `Frame 0 JS<->Python mismatch on ${scene.id}`);
   }
 
-  // Multi-frame parity (5 consecutive frames) on fish, candle, butterfly, rain, fire, matrix
-  for (const id of ['fish', 'candle', 'butterfly', 'rain', 'fire', 'matrix']) {
+  // Multi-frame parity (5 consecutive frames) on fish, candle, butterfly, eye, rain, fire, matrix
+  for (const id of ['fish', 'candle', 'butterfly', 'eye', 'rain', 'fire', 'matrix']) {
     const scene = allScenes.find((s) => s.id === id);
     const cfg = { ...scene.defaults, seed: 2026 };
     const pyPath = path.join(tmpDir, `ascii_${id}.py`);
@@ -277,6 +350,48 @@ try {
       jsFrames.push(bufferToText(st.buf));
     }
     assert.equal(pyOut5, jsFrames.join('\n'), `5-frame JS<->Python parity mismatch on ${id}`);
+  }
+
+  // Full 18-second eye timeline JS <-> Python CLI parity (36 frames @ 2 FPS covering every phase) + colour tiers
+  {
+    const eyeScene = allScenes.find((s) => s.id === 'eye');
+    const cfg = { ...eyeScene.defaults, seed: 2026 };
+    const eyePy = path.join(tmpDir, 'ascii_eye.py');
+    const pyOut36 = execFileSync('python', [eyePy, '--frames', '36', '--fps', '2'], { encoding: 'utf8' })
+      .replace(/\r\n/g, '\n')
+      .replace(/\n$/, '');
+
+    const st = createSceneState(eyeScene, cfg);
+    const jsFrames36 = [];
+    for (let f = 0; f < 36; f++) {
+      eyeScene.render(f * 0.5, 0.5, st.cols, st.rows, st);
+      jsFrames36.push(bufferToText(st.buf));
+    }
+    assert.equal(pyOut36, jsFrames36.join('\n'), '36-frame full-timeline JS<->Python parity mismatch on eye');
+
+    // Colour fallback chain + NO_COLOR on ascii_eye.py (includes open iris/sclera frames)
+    const eyeTc = execFileSync('python', [eyePy, '--frames', '6', '--fps', '2', '--color', 'truecolor'], { encoding: 'utf8' });
+    assert.ok(eyeTc.includes('\x1b[38;2;'), 'ascii_eye.py truecolor output missing RGB ANSI');
+    assert.ok(
+      execFileSync('python', [eyePy, '--frames', '6', '--fps', '2', '--color', '256'], { encoding: 'utf8' }).includes('\x1b[38;5;'),
+      'ascii_eye.py 256-color fallback missing'
+    );
+    assert.ok(
+      /\x1b\[(3|9)[0-7]m/.test(execFileSync('python', [eyePy, '--frames', '6', '--fps', '2', '--color', '16'], { encoding: 'utf8' })),
+      'ascii_eye.py 16-color fallback missing'
+    );
+    assert.ok(
+      !execFileSync('python', [eyePy, '--frames', '6', '--fps', '2', '--color', 'mono'], { encoding: 'utf8' }).includes('\x1b['),
+      'ascii_eye.py mono mode emitted ANSI'
+    );
+    assert.ok(
+      !execFileSync('python', [eyePy, '--frames', '6', '--fps', '2'], {
+        encoding: 'utf8',
+        env: { ...process.env, NO_COLOR: '1' },
+      }).includes('\x1b['),
+      'ascii_eye.py NO_COLOR=1 emitted ANSI'
+    );
+    console.log('PASS: ascii_eye.py passed 36-frame full-timeline JS<->Python parity (0.0s..17.5s) and all 4 colour tiers + NO_COLOR.');
   }
 
   // Colour modes & NO_COLOR check on ascii_fish.py

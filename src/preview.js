@@ -8,7 +8,7 @@ export function createSceneState(scene, config) {
   const rows = scene.id === 'image' && scene.imageData ? scene.imageData.rows : preset.rows;
 
   const buf = createBuffer(cols, rows);
-  if (scene.type === 'image') {
+  if (scene.type === 'image' || scene.useCellRgb) {
     buf.rgbs = new Array(cols * rows).fill(null);
   }
 
@@ -22,6 +22,7 @@ export function createSceneState(scene, config) {
     charset: charsetObj.chars,
     charsetKey: config.charset || 'classic',
     direction: config.direction || 'right',
+    reducedMotion: Boolean(config.reducedMotion),
     aspect: ASPECT,
     imageData: scene.imageData || null,
     ptr: {
@@ -56,7 +57,7 @@ export function mountPreview(container, scene, initialConfig) {
   const ctx = canvas.getContext('2d', { alpha: false });
   const reduceMotionQuery = window.matchMedia('(prefers-reduced-motion: reduce)');
 
-  let config = { ...initialConfig };
+  let config = { ...initialConfig, reducedMotion: reduceMotionQuery.matches };
   let state = createSceneState(scene, config);
   let simTime = 0;
   let paused = false;
@@ -123,6 +124,29 @@ export function mountPreview(container, scene, initialConfig) {
     ctx.restore();
 
     if (rgbs) {
+      if (scene.useCellRgb) {
+        for (let r = 0; r < rows; r++) {
+          const top = r * cellH;
+          const off = r * cols;
+          for (let c = 0; c < cols; c++) {
+            const idx = off + c;
+            const rgb = rgbs[idx];
+            if (!rgb) continue;
+            const ch = chars[idx];
+            if (ch === ' ') {
+              ctx.fillStyle =
+                theme.mode === 'mono'
+                  ? 'rgb(4,6,12)'
+                  : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+              ctx.fillRect(c * cellW, top, cellW + 0.6, cellH + 0.6);
+            } else if (theme.mode !== 'mono' && tones[idx] >= 2) {
+              ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${tones[idx] === 3 ? 0.14 : 0.08})`;
+              ctx.fillRect(c * cellW + 0.4, top + 0.6, Math.max(2, cellW - 0.8), Math.max(2, cellH - 1.2));
+            }
+          }
+        }
+      }
+
       let lastFill = '';
       for (let r = 0; r < rows; r++) {
         const y = (r + 0.5) * cellH;
@@ -276,7 +300,7 @@ export function mountPreview(container, scene, initialConfig) {
       const sizeChanged = nextConfig.size !== config.size;
       const seedChanged = nextConfig.seed !== config.seed;
       const imageRebaked = scene.id === 'image' && (sizeChanged || nextConfig.charset !== config.charset);
-      config = { ...nextConfig };
+      config = { ...nextConfig, reducedMotion: reduceMotionQuery.matches };
 
       if (sizeChanged || seedChanged || imageRebaked) {
         state = createSceneState(scene, config);
@@ -289,6 +313,7 @@ export function mountPreview(container, scene, initialConfig) {
         state.charset = charsetObj.chars;
         state.charsetKey = config.charset || 'classic';
         state.direction = config.direction || 'right';
+        state.reducedMotion = Boolean(config.reducedMotion);
       }
 
       scene.render(simTime, fixedDt, state.cols, state.rows, state);
