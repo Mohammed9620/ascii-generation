@@ -51,6 +51,10 @@
   box-sizing: border-box;
 }
 
+[hidden] {
+  display: none !important;
+}
+
 html,
 body {
   margin: 0;
@@ -658,11 +662,11 @@ body.panel-open .side-panel {
 .preview-mount {
   position: relative;
   width: 100%;
-  min-height: 220px;
+  min-height: 190px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.65rem;
+  padding: 0.5rem;
   background: #02060d;
   overflow: hidden;
   touch-action: none;
@@ -897,12 +901,13 @@ body.panel-open .side-panel {
 }
 
 .action-btn {
-  height: 2.55rem;
-  padding: 0 0.9rem;
+  min-height: 2.6rem;
+  padding: 0.45rem 0.9rem;
   border-radius: var(--radius-sm);
   font-family: var(--font-sans);
   font-size: 0.86rem;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   display: inline-flex;
   align-items: center;

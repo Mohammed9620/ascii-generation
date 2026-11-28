@@ -73,7 +73,7 @@ export function mountPreview(container, scene, initialConfig) {
   function resizeCanvas() {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const maxW = Math.max(240, container.clientWidth - 20);
-    const desiredCellW = Math.max(4.5, Math.min(8.5, maxW / state.cols));
+    const desiredCellW = Math.max(4.5, Math.min(6.8, maxW / state.cols));
     cellW = desiredCellW;
     cellH = desiredCellW / ASPECT; // exact 0.5 aspect ratio matching terminal cells
     fontSize = Math.max(9, Math.round(cellH * 0.86));
