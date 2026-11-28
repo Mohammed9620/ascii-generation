@@ -393,6 +393,9 @@ export function createSidePanel(panelEl, deps) {
   function applyConfigUpdate(patch) {
     if (!activeScene || !activeConfig) return;
     activeConfig = { ...activeConfig, ...patch };
+    if (typeof activeScene.rebake === 'function' && (patch.size || patch.charset)) {
+      activeScene.rebake(activeConfig);
+    }
     syncControlsUI(activeScene, activeConfig);
     updatePreviewMeta(activeConfig);
 
@@ -485,9 +488,32 @@ export function createSidePanel(panelEl, deps) {
       if (detail) activeStepStates[idx].detail = detail;
       renderSteps();
     };
+    el.imageUploadSection.hidden = true;
     el.stepsSection.hidden = false;
     startSpinner();
     await completeSceneSteps(myRun, bakedScene, stepDelay, setStep);
+  }
+
+  async function runDirectScene(scene, displayLabel = scene.name) {
+    const myRun = ++runSeq;
+    const fast = reduceMotionQuery.matches;
+    const stepDelay = (ms) => (fast ? Promise.resolve() : wait(ms));
+
+    open();
+    resetPanelSections();
+    el.title.textContent = 'Generating…';
+    el.badge.hidden = true;
+    activeStepStates = STEP_DEFS.map((d) => ({ ...d, status: 'pending', detail: '' }));
+    startSpinner();
+
+    const setStep = (idx, status, detail = '') => {
+      activeStepStates[idx].status = status;
+      if (detail) activeStepStates[idx].detail = detail;
+      renderSteps();
+    };
+
+    setStep(0, 'done', `Loaded local image "${displayLabel}"`);
+    return completeSceneSteps(myRun, scene, stepDelay, setStep);
   }
 
   async function completeSceneSteps(myRun, scene, stepDelay, setStep) {
@@ -638,6 +664,7 @@ export function createSidePanel(panelEl, deps) {
     open,
     close,
     runGeneration,
+    runDirectScene,
     isOpen: () => isOpen,
     getState: () => ({
       open: isOpen,

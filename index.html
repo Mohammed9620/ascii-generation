@@ -35,6 +35,20 @@
             placeholder="What's in your mind? ex. fish"
             aria-describedby="search-status"
           />
+          <input id="quick-image-input" type="file" accept="image/*" hidden />
+          <button
+            id="image-trigger"
+            class="search-btn search-image-btn"
+            type="button"
+            aria-label="Convert a local image to ASCII"
+            title="Image to ASCII (local only)"
+          >
+            <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="2.5" />
+              <circle cx="9" cy="10" r="1.6" />
+              <path d="m21 16-4.5-4.5L7 20" />
+            </svg>
+          </button>
           <button
             id="prompt-submit"
             class="search-btn search-submit"

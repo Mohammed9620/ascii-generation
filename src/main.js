@@ -3,12 +3,20 @@ import { createSidePanel } from './panel.js';
 import { matchPrompt, getSceneById } from './matcher.js';
 import { mountPreview, renderSingleFrameText } from './preview.js';
 import { generatePython } from './pythonGenerator.js';
+import {
+  mountImagePicker,
+  decodeImageFileLocal,
+  createBakedImageScene,
+  convertRgbaToAscii,
+} from './imageToAscii.js';
 
 const bgCanvas = document.getElementById('bg-canvas');
 const form = document.getElementById('prompt-form');
 const glassBar = document.getElementById('glass-bar');
 const input = document.getElementById('prompt-input');
 const submitBtn = document.getElementById('prompt-submit');
+const imageBtn = document.getElementById('image-trigger');
+const quickImageInput = document.getElementById('quick-image-input');
 const statusEl = document.getElementById('search-status');
 const sidePanelEl = document.getElementById('side-panel');
 
@@ -19,6 +27,7 @@ const panel = createSidePanel(sidePanelEl, {
   resolvePrompt: matchPrompt,
   mountPreview,
   generatePython,
+  mountImagePicker,
   onClose: () => {
     background.setPanelOpen(false);
     input.focus();
@@ -47,6 +56,7 @@ async function submitPrompt(raw) {
   glassBar.classList.add('is-generating');
   input.disabled = true;
   submitBtn.disabled = true;
+  if (imageBtn) imageBtn.disabled = true;
   background.setPanelOpen(true);
   background.triggerPulse();
 
@@ -56,6 +66,32 @@ async function submitPrompt(raw) {
     glassBar.classList.remove('is-generating');
     input.disabled = false;
     submitBtn.disabled = false;
+    if (imageBtn) imageBtn.disabled = false;
+  }
+}
+
+async function handleLocalImageFile(file) {
+  if (!file) return;
+  glassBar.classList.add('is-generating');
+  input.disabled = true;
+  submitBtn.disabled = true;
+  if (imageBtn) imageBtn.disabled = true;
+  background.setPanelOpen(true);
+  background.triggerPulse();
+
+  try {
+    const decoded = await decodeImageFileLocal(file);
+    const bakedScene = createBakedImageScene(decoded.rgba, decoded.width, decoded.height, decoded.name);
+    input.value = 'image';
+    await panel.runDirectScene(bakedScene, decoded.name);
+  } catch (err) {
+    statusEl.textContent = err?.message || 'Failed to decode local image.';
+  } finally {
+    glassBar.classList.remove('is-generating');
+    input.disabled = false;
+    submitBtn.disabled = false;
+    if (imageBtn) imageBtn.disabled = false;
+    if (quickImageInput) quickImageInput.value = '';
   }
 }
 
@@ -63,6 +99,14 @@ form.addEventListener('submit', (event) => {
   event.preventDefault();
   submitPrompt(input.value);
 });
+
+if (imageBtn && quickImageInput) {
+  imageBtn.addEventListener('click', () => quickImageInput.click());
+  quickImageInput.addEventListener('change', () => {
+    const file = quickImageInput.files && quickImageInput.files[0];
+    if (file) handleLocalImageFile(file);
+  });
+}
 
 window.__ASCII_APP__ = {
   getBackgroundStats: () => background.getStats(),
@@ -73,4 +117,5 @@ window.__ASCII_APP__ = {
   getSceneById,
   renderSingleFrameText,
   generatePython,
+  convertRgbaToAscii,
 };
