@@ -1,5 +1,7 @@
 import { createAsciiBackground } from './background.js';
 import { createSidePanel } from './panel.js';
+import { matchPrompt, getSceneById } from './matcher.js';
+import { mountPreview, renderSingleFrameText } from './preview.js';
 
 const bgCanvas = document.getElementById('bg-canvas');
 const form = document.getElementById('prompt-form');
@@ -12,46 +14,26 @@ const sidePanelEl = document.getElementById('side-panel');
 const background = createAsciiBackground(bgCanvas);
 background.start();
 
-// Temporary branch-2 stub adapters (replaced by real modules in branches 3-5)
-const STUB_ITEMS = [
-  { id: 'fish', name: 'Fish', category: 'template', defaults: { color: 'neon', size: 'medium', speed: 1, charset: 'classic', direction: 'right', seed: 1337 } },
-  { id: 'candle', name: 'Candle', category: 'template', supportsDirection: false, defaults: { color: 'amber', size: 'medium', speed: 1, charset: 'classic', direction: 'right', seed: 1337 } },
-  { id: 'rain', name: 'Rain', category: 'effect', defaults: { color: 'neon', size: 'medium', speed: 1, charset: 'classic', direction: 'right', seed: 1337 } },
-];
-
-function stubResolvePrompt(raw) {
-  const q = raw.trim().toLowerCase();
-  const hit = STUB_ITEMS.find((item) => item.id === q);
-  if (hit) return { matched: true, scene: hit };
-  return { matched: false, suggestions: STUB_ITEMS.slice(0, 3) };
-}
-
-function stubMountPreview(container, scene, config) {
-  const pre = document.createElement('pre');
-  pre.style.margin = '0';
-  pre.style.color = '#7dd3fc';
-  pre.style.fontFamily = 'var(--font-mono)';
-  pre.textContent = `[preview placeholder: ${scene.id} | ${config.size} | ${config.color} | ${config.speed}x]`;
-  container.appendChild(pre);
-  return {
-    updateConfig(next) {
-      pre.textContent = `[preview placeholder: ${scene.id} | ${next.size} | ${next.color} | ${next.speed}x]`;
-    },
-    togglePause() { return false; },
-    restart() {},
-    getLastFrameText() { return pre.textContent; },
-    destroy() { pre.remove(); },
-  };
-}
-
-function stubGeneratePython(scene, config) {
-  return `# ASCII Generation placeholder for ${scene.id}\n# speed=${config.speed} size=${config.size} color=${config.color}\nprint("${scene.id}")\n`;
+// Temporary Branch-3 Python placeholder (replaced in feat/python-generator)
+function placeholderPython(scene, config) {
+  return [
+    `#!/usr/bin/env python3`,
+    `# ASCII Generation — ${scene.name} (${scene.id})`,
+    `# Full stdlib ANSI engine lands in feat/python-generator`,
+    `SPEED = ${config.speed}`,
+    `SIZE = "${config.size}"`,
+    `COLOR = "${config.color}"`,
+    `CHARSET = "${config.charset}"`,
+    `DIRECTION = "${config.direction}"`,
+    `SEED = ${config.seed}`,
+    ``,
+  ].join('\n');
 }
 
 const panel = createSidePanel(sidePanelEl, {
-  resolvePrompt: stubResolvePrompt,
-  mountPreview: stubMountPreview,
-  generatePython: stubGeneratePython,
+  resolvePrompt: matchPrompt,
+  mountPreview,
+  generatePython: placeholderPython,
   onClose: () => {
     background.setPanelOpen(false);
     input.focus();
@@ -102,4 +84,7 @@ window.__ASCII_APP__ = {
   getPanelState: () => panel.getState(),
   getPythonCode: () => panel.getPythonCode(),
   submitPrompt,
+  matchPrompt,
+  getSceneById,
+  renderSingleFrameText,
 };
