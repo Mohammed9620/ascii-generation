@@ -67,13 +67,14 @@ export function mountPreview(container, scene, initialConfig) {
   let cellW = 7;
   let cellH = 14;
   let fontSize = 12;
+  let dpr = 1;
 
   const fixedDt = 1 / DEFAULT_FPS;
 
   function resizeCanvas() {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const maxW = Math.max(240, container.clientWidth - 20);
-    const desiredCellW = Math.max(4.5, Math.min(6.8, maxW / state.cols));
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const maxW = Math.max(260, container.clientWidth - 14);
+    const desiredCellW = Math.max(4.5, Math.min(8.2, maxW / state.cols));
     cellW = desiredCellW;
     cellH = desiredCellW / ASPECT; // exact 0.5 aspect ratio matching terminal cells
     fontSize = Math.max(9, Math.round(cellH * 0.86));
@@ -89,19 +90,37 @@ export function mountPreview(container, scene, initialConfig) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.font = `500 ${fontSize}px "Cascadia Code", "JetBrains Mono", Consolas, monospace`;
+    ctx.font = `600 ${fontSize}px "Cascadia Code", "JetBrains Mono", Consolas, monospace`;
   }
 
   function paintBuffer() {
     const theme = COLOR_THEMES[state.color] || COLOR_THEMES.neon;
     const palette = theme.palette;
-    const cssW = state.cols * cellW;
-    const cssH = state.rows * cellH;
+    const { cols, rows, chars, tones, rgbs } = state.buf;
+    const cssW = cols * cellW;
+    const cssH = rows * cellH;
 
     ctx.fillStyle = '#0b1220';
     ctx.fillRect(0, 0, cssW, cssH);
 
-    const { cols, rows, chars, tones, rgbs } = state.buf;
+    // Faint architectural cell grid inside preview scene
+    ctx.save();
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.strokeStyle = 'rgba(165, 208, 255, 0.04)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    for (let c = 0; c <= cols; c += 2) {
+      const x = Math.round(c * cellW * dpr) + 0.5;
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, canvas.height);
+    }
+    for (let r = 0; r <= rows; r += 2) {
+      const y = Math.round(r * cellH * dpr) + 0.5;
+      ctx.moveTo(0, y);
+      ctx.lineTo(canvas.width, y);
+    }
+    ctx.stroke();
+    ctx.restore();
 
     if (rgbs) {
       let lastFill = '';
@@ -127,7 +146,29 @@ export function mountPreview(container, scene, initialConfig) {
       return;
     }
 
-    // Batch by tone bucket (0..3) to minimize Canvas state switches
+    // Soft tinted cell blocks on solid/bright body tones (tones 1..3) for lush silhouette depth
+    const tileAlpha = [0, 0.07, 0.15, 0.24];
+    const padX = 0.5;
+    const padY = 0.8;
+    const tileW = Math.max(2, cellW - padX * 2);
+    const tileH = Math.max(2, cellH - padY * 2);
+
+    for (let tBucket = 1; tBucket < 4; tBucket++) {
+      const rgb = palette[tBucket];
+      ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${tileAlpha[tBucket]})`;
+      for (let r = 0; r < rows; r++) {
+        const top = r * cellH + padY;
+        const off = r * cols;
+        for (let c = 0; c < cols; c++) {
+          const idx = off + c;
+          if (tones[idx] === tBucket && chars[idx] !== ' ') {
+            ctx.fillRect(c * cellW + padX, top, tileW, tileH);
+          }
+        }
+      }
+    }
+
+    // Crisp monochrome/palette glyphs batched by tone bucket
     for (let tBucket = 0; tBucket < 4; tBucket++) {
       const rgb = palette[tBucket];
       ctx.fillStyle = `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
@@ -222,7 +263,6 @@ export function mountPreview(container, scene, initialConfig) {
   window.addEventListener('resize', onResize, { passive: true });
 
   resizeCanvas();
-  // Always draw initial deterministic frame t = 0 immediately
   scene.render(0, fixedDt, state.cols, state.rows, state);
   paintBuffer();
   simTime = fixedDt;

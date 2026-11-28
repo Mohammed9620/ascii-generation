@@ -4,10 +4,9 @@
  * 1. Static no-storage & no-external-API audit
  * 2. Deterministic Mulberry32 JS <-> Python parity
  * 3. Matcher (exact, aliases, Arabic, near-miss typos, unknown, empty)
- * 4. All 16 scenes (10 templates + 6 effects) + local Image-to-ASCII
- * 5. Generated Python AST stdlib-only audit, --once / --frames 3 execution,
- *    colour fallback modes (truecolor/256/16/mono/NO_COLOR), and exact
- *    character-for-character JS <-> Python parity.
+ * 4. Quantitative motion, coverage, centroid displacement, body phase & lifecycle checks
+ * 5. All 16 scenes + Image-to-ASCII: Python AST stdlib-only audit, --once / --frames 3
+ *    execution, colour tiers (truecolor/256/16/mono/NO_COLOR), and exact JS <-> Python parity.
  */
 
 import assert from 'node:assert/strict';
@@ -17,20 +16,60 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
-import { createPrng, DEFAULT_FPS } from '../src/prng.js';
+import { createPrng, DEFAULT_FPS, bufferToText } from '../src/prng.js';
 import { TEMPLATES } from '../src/templates.js';
 import { EFFECTS } from '../src/effects.js';
 import { matchPrompt } from '../src/matcher.js';
 import { createSceneState, renderSingleFrameText } from '../src/preview.js';
 import { generatePython } from '../src/pythonGenerator.js';
 import { createBakedImageScene } from '../src/imageToAscii.js';
-import { bufferToText } from '../src/prng.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
 
 function section(title) {
   console.log(`\n=== ${title} ===`);
+}
+
+function measureFrame(text) {
+  const lines = text.split('\n');
+  let count = 0;
+  let sumX = 0;
+  let sumY = 0;
+  let minX = Infinity;
+  let maxX = -1;
+  let minY = Infinity;
+  let maxY = -1;
+  for (let y = 0; y < lines.length; y++) {
+    const line = lines[y];
+    for (let x = 0; x < line.length; x++) {
+      if (line[x] !== ' ') {
+        count++;
+        sumX += x;
+        sumY += y;
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  return {
+    count,
+    cx: count > 0 ? sumX / count : 0,
+    cy: count > 0 ? sumY / count : 0,
+    bboxW: maxX >= minX ? maxX - minX + 1 : 0,
+    bboxH: maxY >= minY ? maxY - minY + 1 : 0,
+  };
+}
+
+function frameDiffCells(a, b) {
+  let diff = 0;
+  const len = Math.max(a.length, b.length);
+  for (let i = 0; i < len; i++) {
+    if (a[i] !== b[i]) diff++;
+  }
+  return diff;
 }
 
 // 1. Static privacy / no-storage / no-external-API audit
@@ -88,41 +127,15 @@ assert.equal(TEMPLATES.length, 10, 'Expected 10 templates');
 assert.equal(EFFECTS.length, 6, 'Expected 6 effects');
 
 const exactCases = [
-  ['fish', 'fish'],
-  ['FISH', 'fish'],
-  ['swimming fish', 'fish'],
-  ['سمكة', 'fish'],
-  ['candle', 'candle'],
-  ['شمعة', 'candle'],
-  ['butterfly', 'butterfly'],
-  ['فراشة', 'butterfly'],
-  ['eye', 'eye'],
-  ['عين', 'eye'],
-  ['cat', 'cat'],
-  ['قطة', 'cat'],
-  ['dog', 'dog'],
-  ['كلب', 'dog'],
-  ['rocket', 'rocket'],
-  ['صاروخ', 'rocket'],
-  ['heart', 'heart'],
-  ['قلب', 'heart'],
-  ['tree', 'tree'],
-  ['شجرة', 'tree'],
-  ['car', 'car'],
-  ['سيارة', 'car'],
-  ['fire', 'fire'],
-  ['نار', 'fire'],
-  ['rain', 'rain'],
-  ['مطر', 'rain'],
-  ['waves', 'waves'],
-  ['موج', 'waves'],
-  ['stars', 'stars'],
-  ['نجوم', 'stars'],
-  ['matrix', 'matrix'],
-  ['snow', 'snow'],
-  ['ثلج', 'snow'],
-  ['image', 'image'],
-  ['صورة', 'image'],
+  ['fish', 'fish'], ['FISH', 'fish'], ['swimming fish', 'fish'], ['سمكة', 'fish'],
+  ['candle', 'candle'], ['شمعة', 'candle'], ['butterfly', 'butterfly'], ['فراشة', 'butterfly'],
+  ['eye', 'eye'], ['عين', 'eye'], ['cat', 'cat'], ['قطة', 'cat'],
+  ['dog', 'dog'], ['كلب', 'dog'], ['rocket', 'rocket'], ['صاروخ', 'rocket'],
+  ['heart', 'heart'], ['قلب', 'heart'], ['tree', 'tree'], ['شجرة', 'tree'],
+  ['car', 'car'], ['سيارة', 'car'], ['fire', 'fire'], ['نار', 'fire'],
+  ['rain', 'rain'], ['مطر', 'rain'], ['waves', 'waves'], ['موج', 'waves'],
+  ['stars', 'stars'], ['نجوم', 'stars'], ['matrix', 'matrix'], ['snow', 'snow'],
+  ['ثلج', 'snow'], ['image', 'image'], ['صورة', 'image'],
 ];
 for (const [prompt, expectedId] of exactCases) {
   const res = matchPrompt(prompt);
@@ -131,30 +144,86 @@ for (const [prompt, expectedId] of exactCases) {
 }
 
 const typoCases = [
-  ['fsh', 'fish'],
-  ['fissh', 'fish'],
-  ['cndle', 'candle'],
-  ['raen', 'rain'],
-  ['roket', 'rocket'],
+  ['fsh', 'fish'], ['fissh', 'fish'], ['cndle', 'candle'], ['raen', 'rain'], ['roket', 'rocket'],
 ];
 for (const [typo, expectedTop] of typoCases) {
   const res = matchPrompt(typo);
   assert.equal(res.matched, false, `Near-miss "${typo}" must stop at matching with suggestions`);
   assert.equal(res.suggestions.length, 3, `Expected 3 suggestions for "${typo}"`);
-  assert.equal(res.suggestions[0].id, expectedTop, `Expected top suggestion ${expectedTop} for "${typo}", got ${res.suggestions[0].id}`);
+  assert.equal(res.suggestions[0].id, expectedTop, `Expected top suggestion ${expectedTop} for "${typo}"`);
 }
-
-const unknownRes = matchPrompt('xylophone');
-assert.equal(unknownRes.matched, false);
-assert.equal(unknownRes.suggestions.length, 3);
-
-const emptyRes = matchPrompt('   ');
-assert.equal(emptyRes.matched, false);
-assert.equal(emptyRes.suggestions.length, 0);
+assert.equal(matchPrompt('xylophone').matched, false);
+assert.equal(matchPrompt('xylophone').suggestions.length, 3);
+assert.equal(matchPrompt('   ').matched, false);
+assert.equal(matchPrompt('   ').suggestions.length, 0);
 console.log(`PASS: ${exactCases.length} exact/Arabic cases, ${typoCases.length} near-miss typo cases, unknown, and empty checks passed.`);
 
-// 4 & 5. All 16 scenes + Image-to-ASCII: stdlib AST, execution, color fallback, and JS <-> Python parity
-section('4. All 16 Scenes + Image-to-ASCII Python Parity & Execution');
+// 4. Quantitative Motion, Scene-Filling Coverage & Lifecycle Checks
+section('4. Quantitative Scene-Filling Coverage, Motion & Lifecycle Evidence');
+const allScenes = [...TEMPLATES, ...EFFECTS];
+const dt = 1 / DEFAULT_FPS;
+
+for (const scene of allScenes) {
+  const cfg = { ...scene.defaults, seed: 2026 };
+  const f0 = renderSingleFrameText(scene, cfg, 0.0, dt);
+  const f1 = renderSingleFrameText(scene, cfg, 0.9, dt);
+  const f2 = renderSingleFrameText(scene, cfg, 2.2, dt);
+  const m0 = measureFrame(f0);
+  const m1 = measureFrame(f1);
+  const diff01 = frameDiffCells(f0, f1);
+  const diff12 = frameDiffCells(f1, f2);
+
+  // Scene-filling non-trivial silhouette (not a tiny glyph in an empty box!)
+  assert.ok(m0.count >= 120, `${scene.id} too sparse (${m0.count} active cells, expected >= 120)`);
+  assert.ok(m0.bboxH >= 12, `${scene.id} vertical coverage too small (${m0.bboxH} rows, expected >= 12)`);
+  assert.ok(diff01 >= 35 && diff12 >= 35, `${scene.id} insufficient motion diff (${diff01}, ${diff12})`);
+
+  // Entity displacement verification on mobile swimming/flying/launching entities
+  if (['fish', 'butterfly', 'rocket'].includes(scene.id)) {
+    const fStart = renderSingleFrameText(scene, cfg, 0.0, dt);
+    const fLater = renderSingleFrameText(scene, cfg, scene.id === 'rocket' ? 4.4 : 1.1, dt);
+    const ms = measureFrame(fStart);
+    const ml = measureFrame(fLater);
+    const displacement = Math.hypot(ml.cx - ms.cx, ml.cy - ms.cy);
+    assert.ok(displacement >= 2.2, `${scene.id} centroid displacement too small (${displacement.toFixed(2)})`);
+    console.log(
+      `  [motion] ${scene.id.padEnd(9)} cells=${m0.count} bbox=${m0.bboxW}x${m0.bboxH} diff=${diff01} centroid_shift=${displacement.toFixed(2)}`
+    );
+  }
+}
+
+// Candle multi-stage burn -> melt -> extinguish smoke lifecycle check
+{
+  const candle = TEMPLATES.find((s) => s.id === 'candle');
+  const cfg = { ...candle.defaults, seed: 2026 };
+  const fBurn = renderSingleFrameText(candle, cfg, 0.2, dt);
+  const fMelt = renderSingleFrameText(candle, cfg, 7.5, dt);
+  const fSmoke = renderSingleFrameText(candle, cfg, 10.4, dt);
+  const mBurn = measureFrame(fBurn);
+  const mMelt = measureFrame(fMelt);
+  const mSmoke = measureFrame(fSmoke);
+  // As wax melts down, candle mass center drops noticeably (cy increases!)
+  assert.ok(mMelt.cy > mBurn.cy + 1.2, `Candle did not visibly melt down (burn cy=${mBurn.cy.toFixed(2)}, melt cy=${mMelt.cy.toFixed(2)})`);
+  // Extinguished smoke phase contains curling smoke glyphs ('S'/'~') and distinct silhouette
+  assert.ok(fSmoke.includes('S') || fSmoke.includes('~'), 'Candle extinguish phase missing rising smoke plume');
+  assert.ok(frameDiffCells(fBurn, fSmoke) >= 120, 'Candle burn vs smoke frame diff too small');
+  console.log(
+    `  [lifecycle] candle   burn_cy=${mBurn.cy.toFixed(2)} -> melt_cy=${mMelt.cy.toFixed(2)} -> smoke_cy=${mSmoke.cy.toFixed(2)} (diff=${frameDiffCells(fBurn, fSmoke)})`
+  );
+}
+
+// Rain/Fire/Waves field motion evidence
+for (const id of ['fire', 'rain', 'waves']) {
+  const eff = EFFECTS.find((e) => e.id === id);
+  const cfg = { ...eff.defaults, seed: 2026 };
+  const f0 = renderSingleFrameText(eff, cfg, 0.0, dt);
+  const f1 = renderSingleFrameText(eff, cfg, 1.0, dt);
+  const m0 = measureFrame(f0);
+  console.log(`  [effect] ${id.padEnd(9)} cells=${m0.count} bbox=${m0.bboxW}x${m0.bboxH} diff_1s=${frameDiffCells(f0, f1)}`);
+}
+
+// 5. All 16 scenes + Image-to-ASCII: stdlib AST, execution, color fallback, and JS <-> Python parity
+section('5. All 16 Scenes + Image-to-ASCII Python Parity & Execution');
 const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ascii-verify-'));
 
 const pyAstCheck = `
@@ -173,68 +242,52 @@ for node in ast.walk(tree):
 `;
 
 try {
-  const allScenes = [...TEMPLATES, ...EFFECTS];
-
   for (const scene of allScenes) {
     const cfg = { ...scene.defaults, seed: 2026 };
     const pyCode = generatePython(scene, cfg);
     const pyPath = path.join(tmpDir, `ascii_${scene.id}.py`);
     fs.writeFileSync(pyPath, pyCode, 'utf8');
 
-    // Structure & stdlib audit
     assert.ok(pyCode.includes('# === CONFIG ==='), `${scene.id} missing CONFIG section`);
     assert.ok(pyCode.includes('# === ENGINE ==='), `${scene.id} missing ENGINE section`);
     assert.ok(pyCode.includes('# === SCENE ==='), `${scene.id} missing SCENE section`);
     assert.ok(pyCode.includes('q / Esc'), `${scene.id} missing controls header`);
     execFileSync('python', ['-c', pyAstCheck, pyPath], { stdio: 'pipe' });
 
-    // Animation check in JS
-    const jsFrame0 = renderSingleFrameText(scene, cfg, 0, 1 / DEFAULT_FPS);
-    const jsFrameLater = renderSingleFrameText(scene, cfg, 1.3, 1 / DEFAULT_FPS);
-    assert.ok(jsFrame0.replace(/\s/g, '').length >= 12, `${scene.id} frame 0 too empty`);
-    assert.notEqual(jsFrame0, jsFrameLater, `${scene.id} frame did not animate`);
-
-    // Exact frame-0 character parity with Python --once
+    const jsFrame0 = renderSingleFrameText(scene, cfg, 0, dt);
     const pyFrame0 = execFileSync('python', [pyPath, '--once'], { encoding: 'utf8' })
       .replace(/\r\n/g, '\n')
       .replace(/\n$/, '');
     assert.equal(pyFrame0, jsFrame0, `Frame 0 JS<->Python mismatch on ${scene.id}`);
   }
 
-  // Multi-frame parity (3 consecutive frames) on fish, candle, rain, matrix
-  for (const id of ['fish', 'candle', 'rain', 'matrix']) {
+  // Multi-frame parity (5 consecutive frames) on fish, candle, butterfly, rain, fire, matrix
+  for (const id of ['fish', 'candle', 'butterfly', 'rain', 'fire', 'matrix']) {
     const scene = allScenes.find((s) => s.id === id);
     const cfg = { ...scene.defaults, seed: 2026 };
     const pyPath = path.join(tmpDir, `ascii_${id}.py`);
-    const pyOut3 = execFileSync('python', [pyPath, '--frames', '3'], { encoding: 'utf8' })
+    const pyOut5 = execFileSync('python', [pyPath, '--frames', '5'], { encoding: 'utf8' })
       .replace(/\r\n/g, '\n')
       .replace(/\n$/, '');
 
     const st = createSceneState(scene, cfg);
     const jsFrames = [];
-    const dt = 1 / DEFAULT_FPS;
-    for (let f = 0; f < 3; f++) {
+    for (let f = 0; f < 5; f++) {
       scene.render(f * dt, dt, st.cols, st.rows, st);
       jsFrames.push(bufferToText(st.buf));
     }
-    assert.equal(pyOut3, jsFrames.join('\n'), `3-frame JS<->Python parity mismatch on ${id}`);
+    assert.equal(pyOut5, jsFrames.join('\n'), `5-frame JS<->Python parity mismatch on ${id}`);
   }
 
   // Colour modes & NO_COLOR check on ascii_fish.py
   const fishPy = path.join(tmpDir, 'ascii_fish.py');
-  const tcOut = execFileSync('python', [fishPy, '--once', '--color', 'truecolor'], { encoding: 'utf8' });
-  const c256Out = execFileSync('python', [fishPy, '--once', '--color', '256'], { encoding: 'utf8' });
-  const c16Out = execFileSync('python', [fishPy, '--once', '--color', '16'], { encoding: 'utf8' });
-  const monoOut = execFileSync('python', [fishPy, '--once', '--color', 'mono'], { encoding: 'utf8' });
-  const noColorOut = execFileSync('python', [fishPy, '--once'], {
-    encoding: 'utf8',
-    env: { ...process.env, NO_COLOR: '1' },
-  });
-  assert.ok(tcOut.includes('\x1b[38;2;'), 'truecolor escape missing');
-  assert.ok(c256Out.includes('\x1b[38;5;'), '256-color escape missing');
-  assert.ok(/\x1b\[(3|9)[0-7]m/.test(c16Out), '16-color escape missing');
-  assert.ok(!monoOut.includes('\x1b['), 'mono unexpectedly emitted ANSI');
-  assert.ok(!noColorOut.includes('\x1b['), 'NO_COLOR unexpectedly emitted ANSI');
+  assert.ok(execFileSync('python', [fishPy, '--once', '--color', 'truecolor'], { encoding: 'utf8' }).includes('\x1b[38;2;'));
+  assert.ok(execFileSync('python', [fishPy, '--once', '--color', '256'], { encoding: 'utf8' }).includes('\x1b[38;5;'));
+  assert.ok(/\x1b\[(3|9)[0-7]m/.test(execFileSync('python', [fishPy, '--once', '--color', '16'], { encoding: 'utf8' })));
+  assert.ok(!execFileSync('python', [fishPy, '--once', '--color', 'mono'], { encoding: 'utf8' }).includes('\x1b['));
+  assert.ok(
+    !execFileSync('python', [fishPy, '--once'], { encoding: 'utf8', env: { ...process.env, NO_COLOR: '1' } }).includes('\x1b[')
+  );
 
   // Local image-to-ASCII conversion + baked Python parity & zero Pillow check
   const w = 64;
@@ -260,13 +313,13 @@ try {
   const imgPyOut = execFileSync('python', [imgPyPath, '--once'], { encoding: 'utf8' })
     .replace(/\r\n/g, '\n')
     .replace(/\n$/, '');
-  const imgJsOut = renderSingleFrameText(imgScene, imgScene.defaults, 0, 1 / DEFAULT_FPS);
+  const imgJsOut = renderSingleFrameText(imgScene, imgScene.defaults, 0, dt);
   assert.equal(imgPyOut, imgJsOut, 'Image-to-ASCII JS<->Python frame-0 mismatch');
 
   const imgFrames3 = execFileSync('python', [imgPyPath, '--frames', '3', '--color', 'truecolor'], { encoding: 'utf8' });
   assert.ok(imgFrames3.includes('\x1b[38;2;'), 'Image truecolor output missing ANSI');
 
-  console.log('PASS: All 16 scenes + Image-to-ASCII passed stdlib AST audit, --once/--frames 3, colour tiers, and exact JS<->Python parity!');
+  console.log('PASS: All 16 scenes + Image-to-ASCII passed stdlib AST audit, --once/--frames 5, colour tiers, and exact JS<->Python parity!');
 } finally {
   fs.rmSync(tmpDir, { recursive: true, force: true });
 }

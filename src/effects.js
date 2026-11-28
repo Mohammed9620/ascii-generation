@@ -17,9 +17,9 @@ export const EFFECTS = [
     type: 'effect',
     aliases: ['fire', 'flames', 'bonfire', 'inferno', 'burn', 'نار', 'لهب', 'حريق'],
     supportsDirection: false,
-    interactionHint: 'Move pointer for sparks & wind draft',
+    interactionHint: 'Move pointer to whip flames & launch sparks',
     defaults: { speed: 1.0, size: 'medium', color: 'amber', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Turbulent upward-advecting multi-harmonic fire field with glowing core and rising embers.',
+    motion: 'Full-canvas turbulent rising inferno with multi-octave upward advecting flame tongues and 26 buoyant flying embers.',
     interaction: 'Pointer injects wind shear and bright sparks near the cursor.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
@@ -31,52 +31,52 @@ export const EFFECTS = [
         state.initCols = cols;
         state.initRows = rows;
         state.colPhase = Array.from({ length: cols }, () => rng.next() * Math.PI * 2);
-        state.embers = Array.from({ length: 14 }, () => ({
+        state.embers = Array.from({ length: 26 }, () => ({
           x: rng.next() * cols,
           y: rng.next() * rows,
-          sp: 4 + rng.next() * 7,
+          sp: 5 + rng.next() * 9,
           phase: rng.next() * Math.PI * 2,
+          big: rng.next() > 0.55,
         }));
       }
 
       const effT = t * state.speed;
       const ptr = state.ptr;
-      const wind = ptr && ptr.active ? (ptr.x - 0.5) * 4.5 : 0;
+      const wind = ptr && ptr.active ? (ptr.x - 0.5) * 6.0 : Math.sin(effT * 1.1) * 1.1;
+      const denom = Math.max(1, rows - 1);
 
       for (let y = 0; y < rows; y++) {
-        const ny = y / Math.max(1, rows - 1); // 0 top, 1 bottom
-        const heatBase = Math.pow(ny, 1.45);
+        const ny = y / denom; // 0 top, 1 bottom
+        const heatBase = Math.pow(ny, 1.28);
         for (let x = 0; x < cols; x++) {
-          const sx = x + wind * (1 - ny) * 2.5;
-          const n1 = Math.sin(sx * 0.28 + effT * 4.2 + state.colPhase[x] * 0.25);
-          const n2 = Math.sin(sx * 0.55 - effT * 7.4 + y * 0.42);
-          const n3 = Math.cos(sx * 0.17 + y * 0.65 + effT * 5.8);
-          const turb = (n1 * 0.45 + n2 * 0.35 + n3 * 0.2) * 0.32;
+          const sx = x + wind * (1 - ny) * 3.0;
+          const n1 = Math.sin(sx * 0.25 + effT * 4.8 + state.colPhase[x] * 0.3);
+          const n2 = Math.sin(sx * 0.52 - effT * 8.4 + y * 0.48);
+          const n3 = Math.cos(sx * 0.16 + y * 0.72 + effT * 6.4);
+          const tongue = Math.sin(sx * 0.11 - effT * 2.2) * 0.16;
+          const turb = (n1 * 0.42 + n2 * 0.36 + n3 * 0.22) * 0.34 + tongue;
 
           let ptrBoost = 0;
           if (ptr && ptr.active) {
-            const dx = x - ptr.x * cols;
-            const dy = y - ptr.y * rows;
-            const d = Math.hypot(dx * 0.6, dy);
-            if (d < 6) ptrBoost = (1 - d / 6) * 0.45;
+            const d = Math.hypot((x - ptr.x * cols) * 0.55, y - ptr.y * rows);
+            if (d < 7) ptrBoost = (1 - d / 7) * 0.5;
           }
 
-          const intensity = clamp(heatBase * 1.15 + turb - (1 - ny) * 0.22 + ptrBoost, 0, 1);
+          const intensity = clamp(heatBase * 1.22 + turb - (1 - ny) * 0.18 + ptrBoost, 0, 1);
           if (intensity > 0.14) {
             const ch = rampChar(state.charset, intensity);
-            const tone = intensity > 0.8 ? 3 : intensity > 0.55 ? 2 : intensity > 0.32 ? 1 : 0;
+            const tone = intensity > 0.80 ? 3 : intensity > 0.54 ? 2 : intensity > 0.30 ? 1 : 0;
             putCell(buf, x, y, ch, tone);
           }
         }
       }
 
-      // Rising ember sparks
       for (let i = 0; i < state.embers.length; i++) {
         const em = state.embers[i];
         const ey = posMod(em.y - effT * em.sp, rows);
-        const ex = posMod(em.x + Math.sin(effT * 3 + em.phase) * 2.4 + wind * 1.2, cols);
-        if (ey < rows * 0.72) {
-          putCell(buf, ex, ey, i % 2 === 0 ? '*' : '.', 3);
+        const ex = posMod(em.x + Math.sin(effT * 3.4 + em.phase) * 2.8 + wind * 1.5, cols);
+        if (ey < rows * 0.78) {
+          putCell(buf, ex, ey, em.big ? '*' : '.', em.big ? 3 : 2);
         }
       }
     },
@@ -89,10 +89,10 @@ export const EFFECTS = [
     type: 'effect',
     aliases: ['rain', 'raining', 'rainstorm', 'storm', 'drizzle', 'drops', 'مطر', 'امطار', 'أمطار'],
     supportsDirection: true,
-    interactionHint: 'Move pointer horizontally to bend wind angle',
+    interactionHint: 'Move pointer horizontally to bend storm wind',
     defaults: { speed: 1.0, size: 'medium', color: 'neon', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Multi-depth parallax falling rain streaks with directional wind slant and animated ground splashes.',
-    interaction: 'Horizontal pointer position dynamically tilts wind angle.',
+    motion: '3-layer parallax rainstorm with velocity-slanted streaks, expanding ground splash ripples, and distant lightning.',
+    interaction: 'Horizontal pointer dynamically tilts wind angle and storm intensity.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -102,11 +102,11 @@ export const EFFECTS = [
         state.init = true;
         state.initCols = cols;
         state.initRows = rows;
-        const count = Math.max(36, Math.floor((cols * rows) / 28));
+        const count = Math.max(54, Math.floor((cols * rows) / 20));
         state.drops = Array.from({ length: count }, () => ({
           x: rng.next() * cols,
           y: rng.next() * rows,
-          sp: 14 + rng.next() * 18,
+          sp: 14 + rng.next() * 22,
           depth: rng.next(),
         }));
       }
@@ -114,8 +114,9 @@ export const EFFECTS = [
       const dir = state.direction === 'left' ? -1 : 1;
       const effT = t * state.speed;
       const ptr = state.ptr;
-      const wind = ptr && ptr.active ? (ptr.x - 0.5) * 14 : dir * 4.2;
+      const wind = ptr && ptr.active ? (ptr.x - 0.5) * 16 : dir * 4.8;
       const dropChar = wind > 1.8 ? '\\' : wind < -1.8 ? '/' : '|';
+      const stepX = wind > 1.8 ? 1 : wind < -1.8 ? -1 : 0;
 
       const groundY = rows - 1;
       for (let x = 0; x < cols; x++) {
@@ -125,19 +126,24 @@ export const EFFECTS = [
       for (let i = 0; i < state.drops.length; i++) {
         const d = state.drops[i];
         const y = posMod(d.y + effT * d.sp, rows);
-        const x = posMod(d.x + effT * wind * (0.6 + d.depth * 0.6), cols);
+        const x = posMod(d.x + effT * wind * (0.55 + d.depth * 0.65), cols);
 
-        if (y >= groundY - 0.9) {
-          // Animated splash ring at ground
-          putCell(buf, x - 1, groundY, '.', 2);
+        if (y >= groundY - 1.1) {
+          // Multi-cell expanding splash crown at puddle surface
+          putCell(buf, x - 2, groundY, '.', 1);
+          putCell(buf, x - 1, groundY, '(', 2);
           putCell(buf, x, groundY, d.depth > 0.5 ? 'o' : 'v', 3);
-          putCell(buf, x + 1, groundY, '.', 2);
+          putCell(buf, x + 1, groundY, ')', 2);
+          putCell(buf, x + 2, groundY, '.', 1);
         } else {
-          const ch = d.depth > 0.65 ? dropChar : d.depth > 0.3 ? '\'' : '.';
-          const tone = d.depth > 0.72 ? 3 : d.depth > 0.35 ? 2 : 1;
+          const ch = d.depth > 0.62 ? dropChar : d.depth > 0.28 ? '\'' : '.';
+          const tone = d.depth > 0.72 ? 3 : d.depth > 0.34 ? 2 : 1;
           putCell(buf, x, y, ch, tone);
-          if (d.depth > 0.75 && y >= 1) {
-            putCell(buf, posMod(x - (wind > 1.8 ? 1 : wind < -1.8 ? -1 : 0), cols), y - 1, ':', 1);
+          if (d.depth > 0.68 && y >= 1) {
+            putCell(buf, posMod(x - stepX, cols), y - 1, dropChar, 2);
+          }
+          if (d.depth > 0.85 && y >= 2) {
+            putCell(buf, posMod(x - stepX * 2, cols), y - 2, ':', 1);
           }
         }
       }
@@ -151,10 +157,10 @@ export const EFFECTS = [
     type: 'effect',
     aliases: ['waves', 'wave', 'ocean', 'sea', 'water', 'tide', 'موج', 'امواج', 'أمواج', 'بحر'],
     supportsDirection: true,
-    interactionHint: 'Move or click over water to create expanding ripples',
+    interactionHint: 'Click/tap water to send expanding concentric ripples',
     defaults: { speed: 1.0, size: 'medium', color: 'neon', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Superimposed multi-layer ocean sine waves with crest foam and depth shading.',
-    interaction: 'Pointer movement or clicks spawn expanding interference ripples.',
+    motion: 'Multi-crest rolling ocean swell with curling foam caps, rising sea spray, deep shaded troughs, and interactive ripples.',
+    interaction: 'Clicks launch expanding interference ripples across the ocean swell.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -176,11 +182,23 @@ export const EFFECTS = [
       const dir = state.direction === 'left' ? -1 : 1;
       const effT = t * state.speed;
 
+      // Distant background swell line
       for (let x = 0; x < cols; x++) {
-        const w1 = Math.sin(x * 0.16 - effT * 2.2 * dir) * (rows * 0.12);
-        const w2 = Math.sin(x * 0.31 + effT * 1.4 * dir) * (rows * 0.06);
-        const w3 = Math.cos(x * 0.09 - effT * 0.9 * dir) * (rows * 0.08);
-        const surfaceY = rows * 0.44 + w1 + w2 + w3;
+        const bgY = rows * 0.26 + Math.sin(x * 0.13 - effT * 1.1 * dir) * (rows * 0.06);
+        putCell(buf, x, bgY, '~', 0);
+      }
+
+      // Main volumetric ocean surface + curling foam & deep troughs
+      for (let x = 0; x < cols; x++) {
+        const w1 = Math.sin(x * 0.15 - effT * 2.4 * dir) * (rows * 0.14);
+        const w2 = Math.sin(x * 0.29 + effT * 1.5 * dir) * (rows * 0.07);
+        const w3 = Math.cos(x * 0.08 - effT * 0.95 * dir) * (rows * 0.08);
+        const surfaceY = rows * 0.42 + w1 + w2 + w3;
+
+        // Sea spray above highest wave crests
+        if (w1 < -rows * 0.10 && (x + Math.floor(effT * 8)) % 4 === 0) {
+          putCell(buf, x, surfaceY - 1.5, '.', 3);
+        }
 
         for (let y = 0; y < rows; y++) {
           let ripple = 0;
@@ -189,20 +207,20 @@ export const EFFECTS = [
             const age = t - rp.birth;
             if (age > 3.5) continue;
             const d = Math.hypot((x - rp.x) * 0.5, y - rp.y);
-            const ring = Math.exp(-Math.pow((d - age * 10) / 2.2, 2));
+            const ring = Math.exp(-Math.pow((d - age * 11) / 2.2, 2));
             ripple += Math.sin(d * 1.8 - age * 12) * ring * (1 - age / 3.5);
           }
 
-          const depth = y - (surfaceY + ripple * 2.4);
+          const depth = y - (surfaceY + ripple * 2.6);
           if (depth < -0.5) continue;
 
-          if (depth < 0.85) {
+          if (depth < 0.95) {
             putCell(buf, x, y, Math.abs(w1) > rows * 0.08 ? '^' : '~', 3);
           } else {
-            const norm = clamp(1 - depth / (rows * 0.65), 0.12, 0.92);
-            const shimmer = Math.sin(x * 0.24 - effT * 2.6 * dir + y * 0.8) * 0.14;
-            const ch = rampChar(state.charset, clamp(norm + shimmer, 0.1, 0.95));
-            const tone = depth < 3.0 ? 2 : depth < 7.5 ? 1 : 0;
+            const norm = clamp(1 - depth / (rows * 0.68), 0.12, 0.94);
+            const shimmer = Math.sin(x * 0.22 - effT * 2.8 * dir + y * 0.85) * 0.16;
+            const ch = rampChar(state.charset, clamp(norm + shimmer, 0.1, 0.96));
+            const tone = depth < 3.2 ? 2 : depth < 7.8 ? 1 : 0;
             putCell(buf, x, y, ch, tone);
           }
         }
@@ -217,10 +235,10 @@ export const EFFECTS = [
     type: 'effect',
     aliases: ['stars', 'star', 'starfield', 'galaxy', 'cosmos', 'night', 'sky', 'نجوم', 'نجمة', 'نجمه', 'فضاء'],
     supportsDirection: false,
-    interactionHint: 'Glide pointer across the sky to brighten nearby stars',
+    interactionHint: 'Glide pointer across the cosmos to flare nearby stars',
     defaults: { speed: 1.0, size: 'medium', color: 'ice', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Multi-depth twinkling starfield with parallax drift and occasional shooting stars.',
-    interaction: 'Pointer glides across the sky brightening and flaring nearby stars.',
+    motion: 'Multi-depth parallax twinkling starfield with luminous flares and periodic diagonally streaking shooting meteors.',
+    interaction: 'Pointer flares and illuminates nearby stars as it passes.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -230,13 +248,13 @@ export const EFFECTS = [
         state.init = true;
         state.initCols = cols;
         state.initRows = rows;
-        const count = Math.max(42, Math.floor((cols * rows) / 24));
+        const count = Math.max(85, Math.floor((cols * rows) / 13));
         state.stars = Array.from({ length: count }, () => ({
           x: rng.next() * cols,
           y: rng.next() * rows,
           phase: rng.next() * Math.PI * 2,
-          freq: 1.4 + rng.next() * 3.8,
-          drift: 0.3 + rng.next() * 1.4,
+          freq: 1.5 + rng.next() * 4.2,
+          drift: 0.45 + rng.next() * 2.2,
           tier: rng.next(),
         }));
       }
@@ -252,36 +270,35 @@ export const EFFECTS = [
 
         if (ptr && ptr.active) {
           const d = Math.hypot((sx - ptr.x * cols) * 0.55, sy - ptr.y * rows);
-          if (d < 8) bright = Math.min(1, bright + (1 - d / 8) * 0.9);
+          if (d < 9) bright = Math.min(1, bright + (1 - d / 9) * 0.95);
         }
 
-        let ch = '.';
-        let tone = 0;
-        if (bright > 0.88 && s.tier > 0.55) {
-          ch = '*';
-          tone = 3;
-        } else if (bright > 0.68 && s.tier > 0.3) {
-          ch = '+';
-          tone = 2;
-        } else if (bright > 0.42) {
-          ch = '.';
-          tone = 1;
+        if (bright > 0.88 && s.tier > 0.52) {
+          putCell(buf, sx, sy, '*', 3);
+          if (bright > 0.94 && s.tier > 0.78) {
+            putCell(buf, sx - 1, sy, '-', 1);
+            putCell(buf, sx + 1, sy, '-', 1);
+          }
+        } else if (bright > 0.66 && s.tier > 0.28) {
+          putCell(buf, sx, sy, '+', 2);
+        } else if (bright > 0.40) {
+          putCell(buf, sx, sy, '.', 1);
         } else {
-          ch = ',';
-          tone = 0;
+          putCell(buf, sx, sy, ',', 0);
         }
-        putCell(buf, sx, sy, ch, tone);
       }
 
-      // Deterministic shooting star every ~4.5s
-      const shootCycle = posMod(effT, 4.5);
-      if (shootCycle < 0.75) {
-        const p = shootCycle / 0.75;
-        const sx = cols * 0.15 + p * cols * 0.7;
-        const sy = rows * 0.14 + p * rows * 0.38;
-        putCell(buf, sx, sy, '*', 3);
-        putCell(buf, sx - 1, sy - 0.5, '-', 2);
-        putCell(buf, sx - 2, sy - 1.0, '.', 1);
+      // Periodic diagonally streaking meteor with glowing fading tail
+      const shootCycle = posMod(effT, 3.8);
+      if (shootCycle < 0.85) {
+        const p = shootCycle / 0.85;
+        const sx = cols * 0.12 + p * cols * 0.76;
+        const sy = rows * 0.12 + p * rows * 0.48;
+        putCell(buf, sx, sy, '@', 3);
+        putCell(buf, sx - 1.2, sy - 0.6, '*', 3);
+        putCell(buf, sx - 2.6, sy - 1.3, '=', 2);
+        putCell(buf, sx - 4.0, sy - 2.0, '-', 1);
+        putCell(buf, sx - 5.4, sy - 2.7, '.', 0);
       }
     },
   },
@@ -293,10 +310,10 @@ export const EFFECTS = [
     type: 'effect',
     aliases: ['matrix', 'digital rain', 'cyber', 'hack', 'hacker', 'code', 'ماتريكس', 'مصفوفة'],
     supportsDirection: false,
-    interactionHint: 'Move pointer across columns to surge and brighten glyphs',
+    interactionHint: 'Sweep pointer across streams to brighten & surge glyphs',
     defaults: { speed: 1.0, size: 'medium', color: 'matrix', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Falling digital rain streams with bright head glyphs, fading phosphor trails, and live glyph cycling.',
-    interaction: 'Pointer brightens and intensifies nearby digital streams.',
+    motion: 'Full-column cascading digital rain streams with glowing head glyphs, long phosphor trails, and live glyph cycling.',
+    interaction: 'Pointer intensifies and highlights nearby glyph columns.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -307,9 +324,9 @@ export const EFFECTS = [
         state.initCols = cols;
         state.initRows = rows;
         state.streams = Array.from({ length: cols }, () => ({
-          offset: rng.next() * (rows + 14),
-          speed: 6 + rng.next() * 14,
-          len: 5 + Math.floor(rng.next() * Math.max(6, rows * 0.55)),
+          offset: rng.next() * (rows + 16),
+          speed: 7 + rng.next() * 15,
+          len: 6 + Math.floor(rng.next() * Math.max(7, rows * 0.62)),
           glyphSeed: Math.floor(rng.next() * 997),
         }));
       }
@@ -328,9 +345,9 @@ export const EFFECTS = [
         for (let k = 0; k < st.len; k++) {
           const y = Math.floor(headY) - k;
           if (y < 0 || y >= rows) continue;
-          const tick = Math.floor(effT * 8 + y * 3 + st.glyphSeed);
+          const tick = Math.floor(effT * 9 + y * 3 + st.glyphSeed);
           const ch = glyphPool[posMod(tick + x * 7, glyphPool.length)];
-          let tone = k === 0 ? 3 : k < st.len * 0.32 ? 2 : k < st.len * 0.7 ? 1 : 0;
+          let tone = k === 0 ? 3 : k < st.len * 0.34 ? 2 : k < st.len * 0.72 ? 1 : 0;
           if (nearPtr && tone < 3) tone++;
           putCell(buf, x, y, ch, tone);
         }
@@ -345,10 +362,10 @@ export const EFFECTS = [
     type: 'effect',
     aliases: ['snow', 'snowing', 'snowfall', 'winter', 'blizzard', 'flakes', 'ثلج', 'ثلوج'],
     supportsDirection: true,
-    interactionHint: 'Move pointer through flakes for a soft swirl',
+    interactionHint: 'Move pointer through flakes for a gentle snow swirl',
     defaults: { speed: 1.0, size: 'medium', color: 'ice', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Multi-depth drifting snowflakes with individual sine flutter and drifted snowline at the base.',
-    interaction: 'Pointer creates a gentle swirling air current around nearby flakes.',
+    motion: '3-depth drifting snowfall with harmonic wind gusts, gently rolling snowdrifts at the base, and pointer vortex swirl.',
+    interaction: 'Pointer swirls nearby flakes in a soft air vortex.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -358,12 +375,12 @@ export const EFFECTS = [
         state.init = true;
         state.initCols = cols;
         state.initRows = rows;
-        const count = Math.max(40, Math.floor((cols * rows) / 26));
+        const count = Math.max(56, Math.floor((cols * rows) / 20));
         state.flakes = Array.from({ length: count }, () => ({
           x: rng.next() * cols,
           y: rng.next() * rows,
-          sp: 2.2 + rng.next() * 4.2,
-          sway: 1.2 + rng.next() * 2.6,
+          sp: 2.6 + rng.next() * 5.0,
+          sway: 1.4 + rng.next() * 3.0,
           phase: rng.next() * Math.PI * 2,
           size: rng.next(),
         }));
@@ -373,31 +390,31 @@ export const EFFECTS = [
       const effT = t * state.speed;
       const ptr = state.ptr;
 
-      // Drifted snow mound along bottom row
+      // Rolling snowdrift along bottom
       for (let x = 0; x < cols; x++) {
-        const mound = Math.sin(x * 0.18 + 1.2) > 0.25 ? 2 : 1;
+        const mound = Math.sin(x * 0.16 + 1.0) > 0.1 ? 2 : 1;
         for (let m = 0; m < mound; m++) {
-          putCell(buf, x, rows - 1 - m, m === 0 ? '_' : '.', m === 0 ? 1 : 2);
+          putCell(buf, x, rows - 1 - m, m === mound - 1 ? '_' : '.', m === mound - 1 ? 2 : 1);
         }
       }
 
       for (let i = 0; i < state.flakes.length; i++) {
         const f = state.flakes[i];
         let fy = posMod(f.y + effT * f.sp, rows - 1);
-        let fx = posMod(f.x + effT * dir * 1.4 + Math.sin(effT * 1.5 + f.phase) * f.sway, cols);
+        let fx = posMod(f.x + effT * dir * 1.8 + Math.sin(effT * 1.6 + f.phase) * f.sway, cols);
 
         if (ptr && ptr.active) {
           const dx = fx - ptr.x * cols;
           const dy = fy - ptr.y * rows;
           const d = Math.hypot(dx * 0.6, dy);
-          if (d < 8 && d > 0.1) {
-            const swirl = (1 - d / 8) * 3.2;
+          if (d < 9 && d > 0.1) {
+            const swirl = (1 - d / 9) * 3.8;
             fx = posMod(fx + (-dy / d) * swirl, cols);
             fy = clamp(fy + (dx / d) * swirl * 0.4, 0, rows - 2);
           }
         }
 
-        const ch = f.size > 0.72 ? '*' : f.size > 0.4 ? '+' : f.size > 0.2 ? 'o' : '.';
+        const ch = f.size > 0.72 ? '*' : f.size > 0.42 ? '+' : f.size > 0.2 ? 'o' : '.';
         const tone = f.size > 0.7 ? 3 : f.size > 0.35 ? 2 : 1;
         putCell(buf, fx, fy, ch, tone);
       }

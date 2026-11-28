@@ -59,7 +59,7 @@
   --state-ok: #56c2ff;
   --state-error: #fca5a5;
 
-  --panel-width: clamp(460px, 44vw, 590px);
+  --panel-width: clamp(490px, 47vw, 640px);
   --radius-pill: 999px;
   --radius-glass: 26px;
   --radius-lg: 16px;
@@ -748,11 +748,11 @@ body.panel-open .side-panel {
 .preview-mount {
   position: relative;
   width: 100%;
-  min-height: 190px;
+  min-height: 240px;
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: 0.5rem;
+  padding: 0.4rem;
   background: var(--bg-terminal);
   overflow: hidden;
   touch-action: none;
