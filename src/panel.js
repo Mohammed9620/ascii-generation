@@ -290,6 +290,9 @@ export function createSidePanel(panelEl, deps) {
     activeScene = null;
     activeConfig = null;
     activePythonCode = '';
+    activeFilename = '';
+    el.codeOutput.textContent = '';
+    el.codeFilename.textContent = '';
     el.stepsSection.hidden = false;
     el.stepsCompact.hidden = true;
     el.stepsCompact.open = false;
@@ -354,12 +357,16 @@ export function createSidePanel(panelEl, deps) {
     el.codeFilename.textContent = filename;
     el.codeMeta.textContent = `${lines} lines · Python 3.8+ · stdlib only`;
     el.codeOutput.textContent = code;
-    el.downloadLabel.textContent = `Download ${filename}`;
+    el.downloadLabel.textContent = 'Download .py';
+    el.downloadBtn.title = `Download ${filename}`;
+    el.downloadBtn.setAttribute('aria-label', `Download ${filename}`);
   }
 
   function updatePreviewMeta(config) {
     const preset = SIZE_PRESETS[config.size] || SIZE_PRESETS.medium;
-    el.previewMeta.textContent = `${preset.cols}×${preset.rows} · seed ${config.seed}`;
+    const cols = activeScene?.id === 'image' && activeScene.imageData ? activeScene.imageData.cols : preset.cols;
+    const rows = activeScene?.id === 'image' && activeScene.imageData ? activeScene.imageData.rows : preset.rows;
+    el.previewMeta.textContent = `${cols}×${rows} · seed ${config.seed}`;
   }
 
   function mountSceneReady(scene, config) {
