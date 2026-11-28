@@ -426,10 +426,10 @@ EYE_PALETTES = {
         "iris_gold": (236, 154, 52),
         "iris_core": (252, 188, 88),
         "pupil_void": (4, 6, 12),
-        "glint": (248, 252, 255),
-        "nebula_core": (255, 138, 178),
-        "nebula_mid": (242, 76, 128),
-        "nebula_outer": (176, 48, 98),
+        "glint": (250, 252, 255),
+        "nebula_core": (255, 146, 192),
+        "nebula_mid": (248, 82, 138),
+        "nebula_outer": (196, 54, 112),
     },
     "amber": {
         "skin_dark": (84, 54, 38),
@@ -445,9 +445,9 @@ EYE_PALETTES = {
         "iris_core": (255, 214, 96),
         "pupil_void": (4, 6, 12),
         "glint": (255, 250, 238),
-        "nebula_core": (255, 144, 138),
-        "nebula_mid": (242, 78, 106),
-        "nebula_outer": (172, 46, 78),
+        "nebula_core": (255, 152, 146),
+        "nebula_mid": (248, 84, 114),
+        "nebula_outer": (188, 52, 86),
     },
     "matrix": {
         "skin_dark": (56, 68, 62),
@@ -463,9 +463,9 @@ EYE_PALETTES = {
         "iris_core": (182, 252, 204),
         "pupil_void": (4, 6, 12),
         "glint": (238, 255, 244),
-        "nebula_core": (255, 134, 174),
-        "nebula_mid": (226, 72, 124),
-        "nebula_outer": (152, 48, 94),
+        "nebula_core": (255, 144, 186),
+        "nebula_mid": (236, 78, 132),
+        "nebula_outer": (174, 52, 104),
     },
     "rose": {
         "skin_dark": (82, 54, 60),
@@ -481,9 +481,9 @@ EYE_PALETTES = {
         "iris_core": (255, 178, 198),
         "pupil_void": (4, 6, 12),
         "glint": (255, 246, 250),
-        "nebula_core": (255, 148, 184),
-        "nebula_mid": (244, 76, 124),
-        "nebula_outer": (176, 44, 92),
+        "nebula_core": (255, 154, 192),
+        "nebula_mid": (250, 82, 134),
+        "nebula_outer": (192, 48, 102),
     },
     "ice": {
         "skin_dark": (66, 74, 88),
@@ -499,9 +499,9 @@ EYE_PALETTES = {
         "iris_core": (212, 244, 255),
         "pupil_void": (4, 6, 12),
         "glint": (248, 252, 255),
-        "nebula_core": (255, 144, 186),
-        "nebula_mid": (234, 84, 142),
-        "nebula_outer": (162, 54, 108),
+        "nebula_core": (255, 150, 194),
+        "nebula_mid": (242, 88, 148),
+        "nebula_outer": (182, 58, 118),
     },
 }
 
@@ -543,7 +543,7 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
                 "twist": (rng.next() - 0.5) * 2.2,
             })
         state["iris_waves"] = iris_waves
-        star_count = max(88, math.floor((cols * rows) / 16.0))
+        star_count = max(96, math.floor((cols * rows) / 14.0))
         stars = []
         for _ in range(star_count):
             stars.append({
@@ -552,7 +552,7 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
                 "depth": 0.35 + rng.next() * 0.95,
                 "phase": rng.next() * math.pi * 2.0,
                 "freq": 2.0 + rng.next() * 4.5,
-                "appear": rng.next() * 0.78,
+                "appear": rng.next() * 0.72,
                 "tint": rng.next(),
                 "sparkle": rng.next(),
             })
@@ -561,56 +561,56 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     eff_t = t * state["speed"]
     cycle = eff_t % 18.0
 
-    if cycle < 0.55:
+    if cycle < 0.35:
         openness = 0.07
-    elif cycle < 2.05:
-        openness = 0.07 + 0.93 * smoothstep(0.55, 2.05, cycle)
+    elif cycle < 2.20:
+        openness = 0.07 + 0.93 * smoothstep(0.35, 2.20, cycle)
     elif cycle < 16.0:
         openness = 1.0
-        if 3.15 <= cycle < 3.55:
-            openness = 1.0 - 0.95 * smoothstep(3.15, 3.55, cycle)
-        elif 3.55 <= cycle < 3.80:
+        if 3.10 <= cycle < 3.70:
+            openness = 1.0 - 0.95 * smoothstep(3.10, 3.70, cycle)
+        elif 3.70 <= cycle < 4.00:
             openness = 0.05
-        elif 3.80 <= cycle <= 4.25:
-            openness = 0.05 + 0.95 * smoothstep(3.80, 4.25, cycle)
+        elif 4.00 <= cycle <= 4.45:
+            openness = 0.05 + 0.95 * smoothstep(4.00, 4.45, cycle)
     else:
         openness = 0.07
 
-    if cycle < 5.8:
+    if cycle < 5.6:
         zoom = 1.0
-    elif cycle < 10.6:
-        zp = smoothstep(5.8, 10.6, cycle)
+    elif cycle < 10.4:
+        zp = smoothstep(5.6, 10.4, cycle)
         zoom = 9.2 ** (zp ** 1.10)
     elif cycle < 16.4:
         zoom = 9.2
     else:
         zoom = 1.0
 
-    if cycle < 11.6:
+    if cycle < 11.4:
         space_mix = 0.0
         space_alpha = 0.0
         eye_alpha = 1.0
     elif cycle < 16.0:
-        space_mix = smoothstep(11.6, 12.6, cycle)
+        space_mix = smoothstep(11.4, 12.35, cycle)
         space_alpha = space_mix
-        eye_alpha = 1.0 - smoothstep(11.6, 12.35, cycle)
+        eye_alpha = 1.0 - smoothstep(11.4, 12.15, cycle)
     else:
         space_mix = 1.0
         space_alpha = 1.0 - smoothstep(16.0, 17.0, cycle)
-        eye_alpha = smoothstep(16.6, 17.85, cycle)
+        eye_alpha = smoothstep(16.65, 17.85, cycle)
 
     cx = (cols - 1) * 0.5
     cy = (rows - 1) * 0.5
     base_scale = max(6.5, rows * 0.48)
     eye_rx = 1.18
     iris_r = 0.52
-    pupil_breath = 0.03 * math.sin(eff_t * 1.4) * (1.0 - smoothstep(5.5, 8.8, cycle))
-    pupil_r = 0.235 * (1.0 + pupil_breath)
+    pupil_breath = 0.025 * math.sin(eff_t * 1.4) * (1.0 - smoothstep(5.2, 8.2, cycle))
+    pupil_r = 0.24 * (1.0 + pupil_breath)
 
-    center_pull = smoothstep(2.0, 5.8, zoom)
-    hl_center_x = -0.085 * (1.0 - center_pull)
-    hl_center_y = -0.075 * (1.0 - center_pull)
-    hl_radius = 0.044 * (1.0 - center_pull) + (0.115 / zoom) * center_pull
+    center_pull = smoothstep(1.05, 1.95, zoom)
+    hl_center_x = -0.045 * (1.0 - center_pull)
+    hl_center_y = -0.038 * (1.0 - center_pull)
+    hl_radius = 0.048 * (1.0 - center_pull) + (0.115 / zoom) * center_pull
 
     if zoom > 4.5 or space_alpha > 0.01:
         for y in range(rows):
@@ -618,13 +618,13 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
                 buf.put(x, y, " ", 0, pal["pupil_void"])
 
     if space_alpha > 0.01:
-        neb_r = 0.13 + 0.56 * space_mix
+        neb_r = 0.14 + 0.62 * space_mix
         neb_pulse = 1.0 + 0.05 * math.sin(eff_t * 1.9)
-        core_col = _lerp_rgb(pal["glint"], pal["nebula_core"], smoothstep(0.0, 0.55, space_mix))
+        core_col = _lerp_rgb(pal["glint"], pal["nebula_core"], smoothstep(0.0, 0.50, space_mix))
 
-        space_elapsed = max(0.0, cycle - 11.6)
+        space_elapsed = max(0.0, cycle - 11.4)
         for st in state["stars"]:
-            vis = smoothstep(st["appear"] * 0.65, st["appear"] * 0.65 + 0.25, space_mix) * space_alpha
+            vis = smoothstep(st["appear"] * 0.60, st["appear"] * 0.60 + 0.22, space_mix) * space_alpha
             if vis < 0.10:
                 continue
             r_now = ((st["rad"] + space_elapsed * 0.075 * st["depth"]) % 1.78) + 0.06
@@ -632,17 +632,17 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
             sx = cx + (math.cos(a_now) * r_now * base_scale) / ASPECT
             sy = cy + math.sin(a_now) * r_now * base_scale
             tw = 0.5 + 0.5 * math.sin(eff_t * st["freq"] + st["phase"])
-            base_col = (255, 206, 236) if st["tint"] > 0.72 else ((220, 240, 255) if st["tint"] > 0.38 else (255, 244, 214))
-            col = _scale_rgb(base_col, clamp(vis * (0.58 + 0.42 * tw), 0.25, 1.0))
-            if st["sparkle"] > 0.66 and tw > 0.54 and vis > 0.35:
+            base_col = (255, 212, 240) if st["tint"] > 0.70 else ((228, 244, 255) if st["tint"] > 0.35 else (255, 248, 224))
+            col = _scale_rgb(base_col, clamp(vis * (0.68 + 0.32 * tw), 0.32, 1.0))
+            if st["sparkle"] > 0.58 and tw > 0.46 and vis > 0.32:
                 buf.put(sx, sy, "*", 3, col)
-                if tw > 0.78:
-                    arm_col = _scale_rgb(base_col, vis * 0.72)
+                if tw > 0.72:
+                    arm_col = _scale_rgb(base_col, vis * 0.80)
                     buf.put(sx - 1.0, sy, "-", 1, arm_col)
                     buf.put(sx + 1.0, sy, "-", 1, arm_col)
-            elif tw > 0.44 and vis > 0.26:
+            elif tw > 0.38 and vis > 0.24:
                 buf.put(sx, sy, "+", 2, col)
-            elif tw > 0.22:
+            elif tw > 0.18:
                 buf.put(sx, sy, ".", 1, col)
             else:
                 buf.put(sx, sy, ",", 0, col)
@@ -659,35 +659,35 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
                     + 0.04 * math.sin(d * 8.0 - eff_t * 1.6)
                 )
                 dn = d / max(0.08, neb_r * (neb_pulse + wisp))
-                if dn < 1.25:
-                    g = clamp(1.0 - dn / 1.25, 0.0, 1.0)
-                    g_pow = (g ** 1.28) * space_alpha
+                if dn < 1.26:
+                    g = clamp(1.0 - dn / 1.26, 0.0, 1.0)
+                    g_pow = (g ** 1.20) * space_alpha
                     if g_pow > 0.06:
-                        if dn < 0.34:
-                            rgb = _scale_rgb(core_col, 0.84 + 0.16 * g_pow)
-                            ch = "@" if g_pow > 0.65 else ("*" if g_pow > 0.40 else "+")
+                        if dn < 0.36:
+                            rgb = _scale_rgb(core_col, 0.88 + 0.12 * g_pow)
+                            ch = "@" if g_pow > 0.62 else ("*" if g_pow > 0.38 else "+")
                             tone = 3
-                        elif dn < 0.72:
-                            m = (dn - 0.34) / 0.38
-                            rgb = _scale_rgb(_lerp_rgb(core_col, pal["nebula_mid"], m), 0.72 + 0.28 * g_pow)
-                            sh = clamp(0.28 + g_pow * 0.64 + 0.05 * math.sin(ang * 6.0 - eff_t * 2.0), 0.18, 0.90)
+                        elif dn < 0.76:
+                            m = (dn - 0.36) / 0.40
+                            rgb = _scale_rgb(_lerp_rgb(core_col, pal["nebula_mid"], m), 0.78 + 0.22 * g_pow)
+                            sh = clamp(0.32 + g_pow * 0.60 + 0.05 * math.sin(ang * 6.0 - eff_t * 2.0), 0.20, 0.88)
                             ch = ramp_char(state["charset"], sh)
                             tone = 2
                         else:
-                            m = (dn - 0.72) / 0.53
-                            rgb = _scale_rgb(_lerp_rgb(pal["nebula_mid"], pal["nebula_outer"], m), 0.62 + 0.38 * g_pow)
-                            ch = "+" if g_pow > 0.18 else (":" if g_pow > 0.10 else ".")
+                            m = (dn - 0.76) / 0.50
+                            rgb = _scale_rgb(_lerp_rgb(pal["nebula_mid"], pal["nebula_outer"], m), 0.68 + 0.32 * g_pow)
+                            ch = "+" if g_pow > 0.16 else (":" if g_pow > 0.09 else ".")
                             tone = 1
                         buf.put(x, y, ch, tone, rgb)
 
         for st in state["stars"]:
-            if st["sparkle"] <= 0.76:
+            if st["sparkle"] <= 0.70:
                 continue
-            vis = smoothstep(st["appear"] * 0.65, st["appear"] * 0.65 + 0.25, space_mix) * space_alpha
-            if vis < 0.42:
+            vis = smoothstep(st["appear"] * 0.60, st["appear"] * 0.60 + 0.22, space_mix) * space_alpha
+            if vis < 0.38:
                 continue
             tw = 0.5 + 0.5 * math.sin(eff_t * st["freq"] + st["phase"])
-            if tw <= 0.70:
+            if tw <= 0.64:
                 continue
             r_now = ((st["rad"] + space_elapsed * 0.075 * st["depth"]) % 1.78) + 0.06
             a_now = st["ang"] + space_elapsed * 0.04 * (st["depth"] - 0.5)
@@ -698,40 +698,55 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     if eye_alpha <= 0.02:
         return
 
-    pixel_step_y = 1.0 / (base_scale * zoom)
-    iris_blend_fade = 1.0 - smoothstep(11.6, 12.35, cycle)
-    rim_zoom_fade = 1.0 - smoothstep(1.9, 3.2, zoom)
+    iris_blend_fade = 1.0 - smoothstep(11.4, 12.15, cycle)
+    rim_zoom_fade = 1.0 - smoothstep(1.85, 3.1, zoom)
 
-    for y in range(rows):
-        vy = (y - cy) / base_scale
-        ey = vy / zoom
-        for x in range(cols):
-            vx = ((x - cx) * ASPECT) / base_scale
-            ex = vx / zoom
+    for x in range(cols):
+        vx = ((x - cx) * ASPECT) / base_scale
+        ex = vx / zoom
+        u = ex / eye_rx
+        abs_u = abs(u)
+        in_horiz = abs_u < 1.0
 
-            u = ex / eye_rx
-            abs_u = abs(u)
-            in_horiz = abs_u < 1.0
+        y_top = 0.0
+        y_bot = 0.0
+        top_rim_y = -999
+        bot_rim_y = -999
+        if in_horiz:
+            arch_base = max(0.0, 1.0 - u * u)
+            upper_curve = (arch_base ** 0.72) * (0.64 - 0.03 * u)
+            lower_curve = (arch_base ** 0.80) * (0.50 + 0.02 * u)
+            close_line = 0.11 * arch_base
+            y_top = close_line - (close_line + upper_curve) * openness
+            y_bot = close_line + (lower_curve - close_line) * openness
+            top_rim_y = math.floor(cy + y_top * base_scale * zoom + 0.5)
+            bot_rim_y = math.floor(cy + y_bot * base_scale * zoom + 0.5)
 
-            y_top = 0.0
-            y_bot = 0.0
-            if in_horiz:
-                arch_base = max(0.0, 1.0 - u * u)
-                upper_curve = (arch_base ** 0.78) * (0.64 - 0.04 * u)
-                lower_curve = (arch_base ** 0.85) * (0.50 + 0.03 * u)
-                close_line = 0.12 * arch_base
-                y_top = close_line - (close_line + upper_curve) * openness
-                y_bot = close_line + (lower_curve - close_line) * openness
+        for y in range(rows):
+            vy = (y - cy) / base_scale
+            ey = vy / zoom
 
-            if in_horiz and y_top < ey < y_bot:
+            if in_horiz and rim_zoom_fade > 0.02 and (y == top_rim_y or (y == bot_rim_y and bot_rim_y > top_rim_y)):
+                is_top = y == top_rim_y
+                corner_taper = 1.0 - 0.35 * smoothstep(0.84, 1.0, abs_u)
+                rim_alpha = eye_alpha * rim_zoom_fade * corner_taper
+                if is_top:
+                    ch = "=" if openness < 0.16 else ("-" if abs_u > 0.78 else "=")
+                    buf.put(x, y, ch, 1, _scale_rgb(pal["lid_rim"], rim_alpha * 1.35))
+                else:
+                    ch = "-" if openness < 0.16 else ("-" if abs_u > 0.76 else "_")
+                    buf.put(x, y, ch, 1, _scale_rgb(pal["skin_dark"], rim_alpha * 1.15))
+                continue
+
+            if in_horiz and top_rim_y < y < bot_rim_y:
                 dx = ex
                 dy = ey
                 r = math.hypot(dx, dy)
                 ang = math.atan2(dy, dx)
 
-                lid_dist_top = ey - y_top
-                lid_dist_bot = y_bot - ey
-                lid_shadow = (0.56 + 0.44 * smoothstep(0.0, 0.20, lid_dist_top)) * (0.72 + 0.28 * smoothstep(0.0, 0.10, lid_dist_bot))
+                lid_dist_top = max(0.0, ey - y_top)
+                lid_dist_bot = max(0.0, y_bot - ey)
+                lid_shadow = (0.58 + 0.42 * smoothstep(0.0, 0.20, lid_dist_top)) * (0.74 + 0.26 * smoothstep(0.0, 0.10, lid_dist_bot))
 
                 dh1 = math.hypot(dx - hl_center_x, dy - hl_center_y)
                 if dh1 <= hl_radius:
@@ -739,7 +754,7 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
                     h_alpha = eye_alpha * (iris_blend_fade if center_pull > 0.5 else 1.0)
                     if h_alpha > 0.08:
                         ch = "@" if norm_h > 0.52 else ("*" if norm_h > 0.24 else ("+" if norm_h > 0.10 else "."))
-                        buf.put(x, y, ch, 3 if norm_h > 0.22 else 2, _scale_rgb(pal["glint"], h_alpha * (0.60 + 0.40 * norm_h)))
+                        buf.put(x, y, ch, 3 if norm_h > 0.22 else 2, _scale_rgb(pal["glint"], h_alpha * (0.65 + 0.35 * norm_h)))
                     continue
 
                 if r <= pupil_r:
@@ -778,57 +793,24 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
                     rgb = _lerp_rgb(rgb, pal["caruncle"], smoothstep(-0.82, -0.98, u) * 0.72)
                 rgb = _scale_rgb(rgb, eye_alpha)
                 ch = ramp_char(state["charset"], clamp(sclera_val * 0.80, 0.16, 0.84))
-                near_rim_edge = lid_dist_bot < pixel_step_y * 1.15 or lid_dist_top < pixel_step_y * 1.0
-                buf.put(x, y, ch, 1 if near_rim_edge else (3 if sclera_val > 0.64 else 2), rgb)
+                touching_rim = y == top_rim_y + 1 or y == bot_rim_y - 1
+                buf.put(x, y, ch, 1 if touching_rim else (3 if sclera_val > 0.64 else 2), rgb)
                 continue
 
             if rim_zoom_fade <= 0.02:
                 continue
-
-            rim_thick_top = pixel_step_y * 1.18
-            rim_thick_bot = pixel_step_y * 0.95
-
-            if in_horiz:
-                if y_top - rim_thick_top <= ey <= y_top:
-                    rim_alpha = eye_alpha * rim_zoom_fade * (1.0 - 0.35 * smoothstep(0.82, 1.0, abs_u))
-                    ch = "=" if openness < 0.16 else ("-" if abs_u > 0.76 else "=")
-                    buf.put(x, y, ch, 1, _scale_rgb(pal["lid_rim"], rim_alpha * 1.35))
-                    continue
-
-                if openness > 0.22 and abs_u < 0.86 and (y_top - rim_thick_top - pixel_step_y * 0.85) <= ey < (y_top - rim_thick_top):
-                    lash_alpha = eye_alpha * rim_zoom_fade * (1.0 - smoothstep(0.68, 0.86, abs_u))
-                    buf.put(x, y, "-", 0, _scale_rgb(pal["lid_rim"], lash_alpha * 1.15))
-                    continue
-
-                if y_bot <= ey <= y_bot + rim_thick_bot:
-                    rim_alpha = eye_alpha * rim_zoom_fade * (1.0 - 0.35 * smoothstep(0.82, 1.0, abs_u))
-                    ch = "-" if openness < 0.16 else ("-" if abs_u > 0.74 else "_")
-                    buf.put(x, y, ch, 1, _scale_rgb(pal["skin_dark"], rim_alpha * 1.15))
-                    continue
 
             vig = math.hypot(vx / 1.58, vy / 1.10)
             edge_fade = (1.0 - smoothstep(0.66, 1.08, vig)) * rim_zoom_fade
             if edge_fade * eye_alpha < 0.08:
                 continue
 
-            u_crease = ex / 1.22
-            crease_arch = max(0.0, 1.0 - u_crease * u_crease)
-            y_crease = -(crease_arch ** 0.72) * (0.74 - 0.04 * u_crease) - 0.06 * (1.0 - openness)
-            crease_dist = abs(ey - y_crease)
-            on_crease = abs(u_crease) < 0.92 and crease_dist < max(0.045, pixel_step_y * 0.85)
-
-            lower_fold_y = (crease_arch ** 0.85) * 0.66 + 0.12
-            on_under_eye = abs(u_crease) < 0.84 and abs(ey - lower_fold_y) < max(0.042, pixel_step_y * 0.80)
-
             orbital = math.exp(-((ex / 1.05) ** 2) - (((ey + 0.05) / 0.72) ** 2))
+            rim_prox = 0.72 if (in_horiz and y == top_rim_y - 1 and openness > 0.2) else 1.0
             grain = 0.045 * math.sin(x * 1.9 + y * 2.7)
-            skin_shade = clamp((0.26 + orbital * 0.46 - ey * 0.12 + grain) * edge_fade, 0.05, 0.82)
+            skin_shade = clamp((0.26 + orbital * 0.46 - ey * 0.12 + grain) * edge_fade * rim_prox, 0.05, 0.82)
 
-            if on_crease:
-                buf.put(x, y, "~" if crease_dist < 0.024 else "-", 0, _scale_rgb(pal["skin_dark"], eye_alpha * edge_fade))
-            elif on_under_eye:
-                buf.put(x, y, ".", 0, _scale_rgb(pal["skin_dark"], eye_alpha * edge_fade * 0.95))
-            elif skin_shade * eye_alpha > 0.10:
+            if skin_shade * eye_alpha > 0.10:
                 skin_col = (
                     _lerp_rgb(pal["skin_mid"], pal["skin_hi"], (skin_shade - 0.48) / 0.34)
                     if skin_shade > 0.48
