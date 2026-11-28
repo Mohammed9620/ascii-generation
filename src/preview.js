@@ -212,7 +212,6 @@ export function mountPreview(container, scene, initialConfig) {
   function stepAndDraw(dt) {
     scene.render(simTime, dt, state.cols, state.rows, state);
     paintBuffer();
-    simTime += dt;
   }
 
   function loop(ts) {
@@ -229,14 +228,17 @@ export function mountPreview(container, scene, initialConfig) {
       return;
     }
 
-    const delta = Math.min(0.1, (ts - lastTs) / 1000);
+    const rawDelta = Math.max(0, (ts - lastTs) / 1000);
     lastTs = ts;
-    acc += delta;
+    acc += rawDelta;
 
     if (acc < fixedDt) return;
-    const step = Math.min(0.1, acc);
+    // Keep simTime locked to active wall-clock playback (capped at 1.5s against OS sleep)
+    // while keeping physicsDt bounded so springs never overshoot on slow frames or screenshots.
+    const elapsed = Math.min(1.5, acc);
     acc = 0;
-    stepAndDraw(step);
+    simTime += elapsed;
+    stepAndDraw(Math.min(0.1, elapsed));
   }
 
   function updatePointer(clientX, clientY) {
@@ -289,7 +291,7 @@ export function mountPreview(container, scene, initialConfig) {
   resizeCanvas();
   scene.render(0, fixedDt, state.cols, state.rows, state);
   paintBuffer();
-  simTime = fixedDt;
+  simTime = 0;
 
   if (!reduceMotionQuery.matches) {
     rafId = window.requestAnimationFrame(loop);
@@ -305,6 +307,8 @@ export function mountPreview(container, scene, initialConfig) {
       if (sizeChanged || seedChanged || imageRebaked) {
         state = createSceneState(scene, config);
         simTime = 0;
+        lastTs = 0;
+        acc = 0;
         resizeCanvas();
       } else {
         const charsetObj = CHARSETS[config.charset] || CHARSETS.classic;
@@ -326,11 +330,12 @@ export function mountPreview(container, scene, initialConfig) {
     restart() {
       state = createSceneState(scene, config);
       simTime = 0;
+      lastTs = 0;
+      acc = 0;
       paused = false;
       resizeCanvas();
       scene.render(0, fixedDt, state.cols, state.rows, state);
       paintBuffer();
-      simTime = fixedDt;
     },
     getLastFrameText() {
       return bufferToText(state.buf);
