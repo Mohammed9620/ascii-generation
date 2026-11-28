@@ -11,36 +11,68 @@ function pyPalette(palette) {
 
 const SCENE_SNIPPETS = {
   fish: `
-FISH_FRAMES = [
-    [
-        "        _____      ",
-        "  \\\\\\\\  /     \\\\__    ",
-        "   \\\\\\\\/  ___   o\\\\   ",
-        "   //\\\\  ~~~    /   ",
-        "  //  \\\\_____/      ",
-    ],
-    [
-        "        _____      ",
-        "   \\\\  /     \\\\__    ",
-        "   =\\\\/  ___   o\\\\   ",
-        "   =/\\\\  ~~~    /   ",
-        "   /  \\\\_____/      ",
-    ],
-    [
-        "        _____      ",
-        "  /|  /     \\\\__    ",
-        "  >|\\\\/  ___   o\\\\   ",
-        "  >|/\\\\  ~~~    /   ",
-        "  \\\\|  \\\\_____/      ",
-    ],
-    [
-        "        _____      ",
-        "   \\\\  /     \\\\__    ",
-        "   =\\\\/  ___   o\\\\   ",
-        "   =/\\\\  ~~~    /   ",
-        "   /  \\\\_____/      ",
-    ],
-]
+def _koi_half_width(s: float) -> float:
+    if s < 0.14:
+        return 0.135 * (max(0.0, math.sin((s / 0.14) * (math.pi * 0.5))) ** 0.62)
+    if s < 0.42:
+        return 0.135 + 0.028 * math.sin(((s - 0.14) / 0.28) * math.pi)
+    if s < 0.80:
+        return 0.135 - 0.102 * smoothstep(0.42, 0.80, s)
+    return 0.033 + ((s - 0.80) / 0.20) * 0.145
+
+
+def _raster_koi(buf: Buffer, cx: float, cy: float, length: float, heading: float, phase: float, depth_tone: int, charset: str) -> None:
+    cos_h = math.cos(heading)
+    sin_h = math.sin(heading)
+    reach_x = math.ceil(length * 0.85) + 2
+    reach_y = math.ceil(length * ASPECT * 0.85) + 2
+    x0 = max(0, math.floor(cx - reach_x))
+    x1 = min(buf.cols - 1, math.ceil(cx + reach_x))
+    y0 = max(0, math.floor(cy - reach_y))
+    y1 = min(buf.rows - 1, math.ceil(cy + reach_y))
+
+    for y in range(y0, y1 + 1):
+        dy = (y - cy) / ASPECT
+        for x in range(x0, x1 + 1):
+            dx = x - cx
+            along = dx * cos_h + dy * sin_h
+            lat = -dx * sin_h + dy * cos_h
+
+            s = 0.36 - along / length
+            if s < -0.02 or s > 1.03:
+                continue
+
+            bend = math.sin(phase - s * 5.6) * length * (0.018 + s * s * 0.165)
+            rel_lat = (lat - bend) / length
+            abs_lat = abs(rel_lat)
+            hw = _koi_half_width(clamp(s, 0.0, 1.0))
+
+            if s > 0.89 and abs_lat < (s - 0.89) * 0.62:
+                continue
+
+            on_fin = False
+            if 0.22 < s < 0.46:
+                ft = (s - 0.22) / 0.24
+                fin_edge = hw + math.sin(ft * math.pi) * 0.155
+                if hw < abs_lat < fin_edge:
+                    on_fin = True
+
+            if abs_lat <= hw:
+                cross = abs_lat / max(0.01, hw)
+                ridge = 1.0 - cross * cross
+                shimmer = 0.5 + 0.5 * math.sin(s * 13.0 - phase * 1.3 + rel_lat * 10.0)
+                is_eye = 0.08 < s < 0.16 and hw * 0.42 < abs_lat < hw * 0.92
+                if is_eye and depth_tone >= 2:
+                    buf.put(x, y, "@", 3)
+                else:
+                    val = clamp(0.28 + ridge * 0.48 + shimmer * 0.24, 0.15, 0.98)
+                    ch = ramp_char(charset, val)
+                    tone = (3 if (ridge > 0.62 or shimmer > 0.84) else 2) if depth_tone >= 2 else (1 if ridge > 0.5 else 0)
+                    buf.put(x, y, ch, tone)
+            elif on_fin:
+                buf.put(x, y, "~" if depth_tone >= 2 else ":", max(0, depth_tone - 1))
+            elif abs_lat <= hw + 0.032 and depth_tone >= 2:
+                buf.put(x, y, ".", 1)
 
 
 def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
@@ -56,41 +88,69 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
             {
                 "x": rng.next() * cols,
                 "y": rng.next() * rows,
-                "vy": 2.2 + rng.next() * 3.0,
+                "vy": 2.6 + rng.next() * 3.8,
                 "wobble": rng.next() * math.pi * 2.0,
-                "big": rng.next() > 0.55,
+                "big": rng.next() > 0.52,
             }
-            for _ in range(10)
+            for _ in range(16)
         ]
-        state["fish_y"] = rows * 0.5
+        state["companions"] = [
+            {"x_off": rng.next() * cols, "y_base": 0.24, "amp": 0.08, "sp": 0.68, "scale": 0.52, "ph": rng.next() * 6.28},
+            {"x_off": rng.next() * cols, "y_base": 0.78, "amp": 0.09, "sp": 0.56, "scale": 0.46, "ph": rng.next() * 6.28},
+        ]
+        state["fish_y"] = rows * 0.50
 
     direction = -1 if state["direction"] == "left" else 1
     eff_t = t * state["speed"]
 
     for r in range(2, rows - 1, 5):
         for c in range(cols):
-            wave = math.sin(c * 0.19 - eff_t * 1.6 * direction + r * 0.9)
-            if wave > 0.86:
-                buf.put(c, r, "~" if wave > 0.94 else "-", 0)
+            w = math.sin(c * 0.18 - eff_t * 1.8 * direction + r * 0.85)
+            if w > 0.88:
+                buf.put(c, r, "~" if w > 0.95 else "-", 0)
 
-    span = cols + 22
-    base_x = ((eff_t * 11.0 * direction + cols * 0.45) % span) - 11.0
-    target_y = rows * 0.5 + math.sin(eff_t * 2.1) * (rows * 0.16)
-    blend = min(1.0, dt * 6.0 + (1.0 if t == 0.0 else 0.0))
-    state["fish_y"] = state["fish_y"] + (target_y - state["fish_y"]) * blend
+    hero_len = max(18.0, cols * 0.46)
+    for cm in state["companions"]:
+        c_len = hero_len * cm["scale"]
+        c_span = cols + c_len * 1.1
+        cx = ((cm["x_off"] + eff_t * 11.5 * cm["sp"] * direction) % c_span) - c_len * 0.55
+        cy = rows * cm["y_base"] + math.sin(eff_t * 1.05 + cm["ph"]) * (rows * cm["amp"])
+        dy_dt = math.cos(eff_t * 1.05 + cm["ph"]) * (rows * cm["amp"]) * 1.05
+        c_head = math.atan2(dy_dt, 11.5 * cm["sp"] * direction)
+        _raster_koi(buf, cx, cy, c_len, c_head, eff_t * 5.2 + cm["ph"], 1, state["charset"])
 
-    frame_idx = math.floor(eff_t * 7.0) % len(FISH_FRAMES)
-    mouth_x = base_x + (9.0 if direction == 1 else -9.0)
+    span = cols + hero_len * 1.1
+    vx = 15.5 * direction
+    hx2 = ((eff_t * vx + cols * 0.52 + span * 0.5) % span) - hero_len * 0.55
+    hy2 = rows * 0.58 + math.sin(eff_t * 1.15 + 2.4) * (rows * 0.14)
+    vy2 = math.cos(eff_t * 1.15 + 2.4) * (rows * 0.14) * 1.15
+    _raster_koi(buf, hx2, hy2, hero_len * 0.82, math.atan2(vy2, vx), eff_t * 6.4 + 2.1, 2, state["charset"])
+
+    hx = ((eff_t * vx + cols * 0.52) % span) - hero_len * 0.55
+    target_y = rows * 0.48 + math.sin(eff_t * 1.15) * (rows * 0.14)
+    prev_y = state["fish_y"]
+    state["fish_y"] = prev_y + (target_y - prev_y) * min(1.0, dt * 6.0 + (1.0 if t == 0.0 else 0.0))
+
+    vy_world = math.cos(eff_t * 1.15) * (rows * 0.14) * 1.15
+    heading = math.atan2(vy_world, vx)
+
+    mouth_x = hx + math.cos(heading) * hero_len * 0.38
+    mouth_y = state["fish_y"] + math.sin(heading) * hero_len * 0.38 * ASPECT
 
     for b in state["bubbles"]:
         by = (b["y"] - eff_t * b["vy"]) % rows
-        bx = (b["x"] + math.sin(eff_t * 2.2 + b["wobble"]) * 1.3) % cols
-        ch = ("O" if by < rows * 0.35 else "o") if b["big"] else "."
-        buf.put(bx, by, ch, 3 if b["big"] else 1)
+        bx = (b["x"] + math.sin(eff_t * 2.2 + b["wobble"]) * 1.4) % cols
+        buf.put(bx, by, ("O" if by < rows * 0.4 else "o") if b["big"] else ".", 3 if b["big"] else 1)
 
-    trail_phase = (eff_t * 1.8) % 1.0
-    buf.put(mouth_x + direction * 1.5, state["fish_y"] - 1.0 - trail_phase * 5.0, "o" if trail_phase < 0.5 else "O", 3)
-    buf.draw_sprite(FISH_FRAMES[frame_idx], base_x, state["fish_y"], 2, direction == -1, "o")
+    for w in range(1, 6):
+        wx = hx - math.cos(heading) * (hero_len * 0.55 + w * 2.6)
+        wy = state["fish_y"] - math.sin(heading) * (hero_len * 0.55 + w * 2.6) * ASPECT + math.sin(eff_t * 6.0 - w) * 0.7
+        buf.put(wx, wy, "o" if w <= 2 else ".", 2 if w <= 2 else 0)
+
+    mp = (eff_t * 2.2) % 1.0
+    buf.put(mouth_x + direction * 1.5, mouth_y - 1.0 - mp * 6.0, "o" if mp < 0.45 else "O", 3)
+
+    _raster_koi(buf, hx, state["fish_y"], hero_len, heading, eff_t * 6.8, 2, state["charset"])
 `,
 
   candle: `
@@ -103,125 +163,204 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         state["init"] = True
         state["init_cols"] = cols
         state["init_rows"] = rows
-        state["flicker_seeds"] = [rng.next() * math.pi * 2.0 for _ in range(12)]
+        state["seeds"] = [rng.next() * math.pi * 2.0 for _ in range(16)]
         state["manual_out"] = False
         state["wind"] = 0.0
 
     eff_t = t * state["speed"]
-    cycle = eff_t % 18.0
+    cycle = eff_t % 14.0
+    auto_out = 9.2 <= cycle < 11.8
+    is_lit = (not state["manual_out"]) and (not auto_out)
+    if cycle >= 11.8:
+        ignite_scale = smoothstep(11.8, 12.7, cycle)
+    elif 8.6 < cycle < 9.2:
+        ignite_scale = 1.0 - smoothstep(8.6, 9.2, cycle) * 0.75
+    else:
+        ignite_scale = 1.0
+
+    if cycle < 9.2:
+        melt_progress = cycle / 9.2
+    elif cycle < 11.8:
+        melt_progress = 1.0
+    else:
+        melt_progress = 1.0 - smoothstep(11.8, 14.0, cycle)
+
     cx = math.floor(cols * 0.5)
     base_y = rows - 2
 
-    auto_out = 14.5 <= cycle < 17.0
-    is_lit = (not state["manual_out"]) and (not auto_out)
-    melt_progress = (cycle / 14.5) if cycle < 14.5 else (1.0 if cycle < 17.0 else 1.0 - (cycle - 17.0))
-
-    max_wax_h = max(4, math.floor(rows * 0.44))
-    min_wax_h = max(2, math.floor(rows * 0.16))
-    wax_h = max(2, math.floor(max_wax_h - melt_progress * (max_wax_h - min_wax_h) + 0.5))
-    wax_w = max(6, min(10, math.floor(cols * 0.14)))
-    half_w = math.floor(wax_w / 2.0)
+    max_wax_h = max(6, math.floor(rows * 0.48))
+    min_wax_h = max(3, math.floor(rows * 0.16))
+    wax_h = max(3, math.floor(max_wax_h - melt_progress * (max_wax_h - min_wax_h) + 0.5))
+    half_w = max(5, min(9, math.floor(cols * 0.11)))
     wax_top = base_y - wax_h
-
-    for dx in range(-half_w - 3, half_w + 4):
-        buf.put(cx + dx, base_y, "'" if abs(dx) == half_w + 3 else "=", 0)
-
-    for y in range(wax_top, base_y):
-        is_top = y == wax_top
-        for dx in range(-half_w, half_w + 1):
-            ch = " "
-            tone = 1
-            if dx == -half_w or dx == half_w:
-                ch = "|"
-                tone = 1
-            elif is_top:
-                ch = "_"
-                tone = 2
-            elif dx == -half_w + 1 and (y - wax_top) <= 1 + math.floor(melt_progress * 3.0):
-                ch = ":"
-                tone = 2
-            elif dx == half_w - 1 and (y - wax_top) <= math.floor(melt_progress * 2.5):
-                ch = "."
-                tone = 2
-            else:
-                ch = "~" if y == wax_top + 1 else " "
-                tone = 0
-            if ch != " ":
-                buf.put(cx + dx, y, ch, tone)
-
     wick_y = wax_top - 1
-    buf.put(cx, wick_y, "|", 2 if is_lit else 0)
 
     if is_lit:
-        flame_h = max(4, min(7, math.floor(rows * 0.28)))
-        f_sway = (
-            math.sin(eff_t * 7.5 + state["flicker_seeds"][0]) * 0.55
-            + math.sin(eff_t * 13.2 + state["flicker_seeds"][1]) * 0.28
+        flame_mid_y = wick_y - math.floor(rows * 0.19)
+        halo_r = max(9, math.floor(rows * 0.52 * ignite_scale))
+        t_tick = math.floor(eff_t * 6.0)
+        for y in range(base_y):
+            for x in range(cols):
+                d = math.hypot((x - cx) * ASPECT, y - flame_mid_y)
+                if 2.5 < d < halo_r:
+                    glow = (1.0 - d / halo_r) * (0.7 + 0.3 * math.sin(eff_t * 8.5 + d * 0.6))
+                    if glow > 0.24 and (x + y + t_tick) % 3 == 0:
+                        buf.put(x, y, ":" if glow > 0.52 else ".", 0)
+
+    plate_half = half_w + 6
+    for dx in range(-plate_half, plate_half + 1):
+        edge = abs(dx) >= plate_half - 1
+        ch = ("\\\\" if dx < 0 else "/") if edge else "="
+        buf.put(cx + dx, base_y, ch, 2 if (abs(dx) <= half_w + 1 and is_lit) else 1)
+        if abs(dx) <= plate_half - 2:
+            buf.put(cx + dx, base_y + 1, "-", 0)
+
+    for y in range(wax_top, base_y):
+        row_from_top = y - wax_top
+        for dx in range(-half_w, half_w + 1):
+            norm_x = dx / half_w
+            is_edge = abs(dx) == half_w
+            if y == wax_top:
+                ch = "." if is_edge else ("_" if abs(dx) < half_w - 1 else "-")
+                tone = 3 if is_lit else 1
+            elif is_edge:
+                ch = "|"
+                tone = 1
+            else:
+                drip_l = math.floor(1.0 + (melt_progress * 0.75 + ((eff_t * 0.25) % 0.35)) * wax_h)
+                drip_r = math.floor(1.0 + (melt_progress * 0.60 + ((eff_t * 0.18 + 0.2) % 0.3)) * wax_h)
+                if (dx == -half_w + 1 or dx == -half_w + 2) and row_from_top <= drip_l:
+                    ch = "o" if row_from_top == drip_l else ":"
+                    tone = 2
+                elif (dx == half_w - 1 or dx == half_w - 2) and row_from_top <= drip_r:
+                    ch = "o" if row_from_top == drip_r else ":"
+                    tone = 2
+                else:
+                    top_glow = (max(0.0, 1.0 - row_from_top / max(3.0, wax_h * 0.55)) * 0.45) if is_lit else 0.0
+                    cyl = (1.0 - norm_x * norm_x) * 0.55 + top_glow
+                    ch = ramp_char(state["charset"], clamp(cyl, 0.14, 0.85))
+                    tone = 2 if (cyl > 0.68 and is_lit) else (1 if cyl > 0.35 else 0)
+            buf.put(cx + dx, y, ch, tone)
+
+    buf.put(cx, wick_y, "|" if is_lit else "*", 3 if is_lit else 2)
+
+    if is_lit:
+        flame_h = max(6, math.floor(rows * 0.44 * ignite_scale))
+        max_flame_w = max(3.2, min(6.2, cols * 0.075)) * ignite_scale
+        sway_base = (
+            math.sin(eff_t * 6.8 + state["seeds"][0]) * 1.15
+            + math.sin(eff_t * 12.4 + state["seeds"][1]) * 0.52
             + state["wind"]
         )
         for fy in range(flame_h):
-            norm_h = fy / (flame_h - 1)
-            half_span = max(0, math.floor((1.0 - abs(norm_h - 0.35) * 1.45) * 2.6 + 0.5))
-            offset_x = f_sway * norm_h * norm_h
+            nh = fy / max(1, flame_h - 1)
+            teardrop = math.sin((nh ** 0.62) * math.pi)
+            half_span = max_flame_w * teardrop * (0.9 + 0.14 * math.sin(eff_t * 14.0 - fy * 0.9))
+            bend = sway_base * nh * nh + math.sin(eff_t * 10.5 - fy * 0.85 + state["seeds"][2]) * 0.65 * nh
             py = wick_y - 1 - fy
-            for dx in range(-half_span, half_span + 1):
-                px = math.floor(cx + offset_x + dx + 0.5)
-                if fy == flame_h - 1:
-                    ch = "^" if norm_h > 0.85 else "."
+            span_int = math.ceil(half_span) + 1
+            for dx in range(-span_int, span_int + 1):
+                dist_x = abs(dx) / max(0.5, half_span)
+                if dist_x > 1.05:
+                    continue
+                px = math.floor(cx + bend + dx + 0.5)
+                turb = math.sin(px * 0.7 - eff_t * 13.0 + fy * 0.9) * 0.15
+                heat = clamp((1.0 - dist_x * dist_x) * (1.0 - nh * 0.42) + turb, 0.08, 1.0)
+                if nh > 0.86:
+                    ch = "^" if heat > 0.45 else "."
                     tone = 1
-                elif abs(dx) == 0 and fy <= 2:
-                    ch = "@" if fy == 0 else "#"
+                elif heat > 0.74 and nh < 0.58:
+                    ch = "@" if heat > 0.86 else "#"
                     tone = 3
-                elif abs(dx) <= 1 and fy <= 3:
-                    ch = ramp_char(state["charset"], 0.72 - fy * 0.08)
+                elif heat > 0.46:
+                    ch = ramp_char(state["charset"], heat)
                     tone = 2
                 else:
-                    ch = "+" if math.sin(eff_t * 11.0 + fy + dx) > 0 else ":"
+                    ch = "+" if heat > 0.28 else ":"
                     tone = 1
                 buf.put(px, py, ch, tone)
 
-        spark_y = wick_y - flame_h - 1 - math.floor((eff_t * 3.2) % 3.0)
-        spark_x = cx + math.floor(f_sway * 1.4 + math.sin(eff_t * 6.0) + 0.5)
-        buf.put(spark_x, spark_y, ".", 1)
+        for sp in range(4):
+            life = (eff_t * (1.5 + sp * 0.35) + state["seeds"][sp + 3]) % 1.0
+            sy = wick_y - flame_h - life * max(4.0, rows * 0.22)
+            sx = cx + sway_base * (1.0 + life * 0.7) + math.sin(eff_t * 5.0 + sp * 2.0) * (1.2 + life * 2.4)
+            buf.put(sx, sy, "*" if life < 0.45 else ".", 3 if life < 0.4 else 1)
     else:
-        for s in range(1, 7):
-            sy = wick_y - s - math.floor((eff_t * 2.6) % 1.5)
-            sx = cx + math.floor(math.sin(eff_t * 3.5 + s * 0.8) * (0.8 + s * 0.35) + state["wind"] * s * 0.25 + 0.5)
-            ch = "~" if s < 3 else ("s" if s < 5 else ".")
-            buf.put(sx, sy, ch, 0)
+        smoke_h = max(8, wick_y)
+        for s in range(1, smoke_h):
+            ns = s / smoke_h
+            drift = math.sin(eff_t * 2.8 - s * 0.42) * (1.0 + ns * 4.5) + state["wind"] * ns * 3.5
+            spread = math.floor(ns * 2.4)
+            for dx in range(-spread, spread + 1):
+                density = (1.0 - ns * 0.82) * (1.0 - abs(dx) / (spread + 1.4))
+                if density < 0.14:
+                    continue
+                if density > 0.65:
+                    ch = "@"
+                elif density > 0.45:
+                    ch = "S"
+                elif density > 0.30:
+                    ch = "~"
+                elif density > 0.20:
+                    ch = ":"
+                else:
+                    ch = "."
+                buf.put(cx + drift + dx, wick_y - s, ch, 1 if density > 0.5 else 0)
 `,
 
   butterfly: `
-BUTTERFLY_FRAMES = [
-    [
-        "  .---.   .---.  ",
-        " /  o  \\\\ /  o  \\\\ ",
-        "|   *   Y   *   |",
-        " \\\\  .  / \\\\  .  / ",
-        "  \`---'   \`---'  ",
-    ],
-    [
-        "    .--. .--.    ",
-        "   / o  Y  o \\\\   ",
-        "  |  *  |  *  |  ",
-        "   \\\\ .  |  . /   ",
-        "    \`--' \`--'    ",
-    ],
-    [
-        "      .   .      ",
-        "     /|\\\\ /|\\\\     ",
-        "     || Y ||     ",
-        "     \\\\| | |/     ",
-        "      '   '      ",
-    ],
-    [
-        "    .--. .--.    ",
-        "   / o  Y  o \\\\   ",
-        "  |  *  |  *  |  ",
-        "   \\\\ .  |  . /   ",
-        "    \`--' \`--'    ",
-    ],
-]
+def _raster_butterfly(buf: Buffer, cx: float, cy: float, span: float, heading: float, flap_phase: float, depth_tone: int, charset: str) -> None:
+    cos_h = math.cos(heading)
+    sin_h = math.sin(heading)
+    flap_open = 0.24 + 0.76 * abs(math.sin(flap_phase))
+    reach_x = math.ceil(span * 0.8) + 2
+    reach_y = math.ceil(span * ASPECT * 0.8) + 2
+    x0 = max(0, math.floor(cx - reach_x))
+    x1 = min(buf.cols - 1, math.ceil(cx + reach_x))
+    y0 = max(0, math.floor(cy - reach_y))
+    y1 = min(buf.rows - 1, math.ceil(cy + reach_y))
+
+    for y in range(y0, y1 + 1):
+        dy = (y - cy) / ASPECT
+        for x in range(x0, x1 + 1):
+            dx = x - cx
+            u = (dx * cos_h + dy * sin_h) / span
+            v = (-dx * sin_h + dy * cos_h) / span
+            v_abs = abs(v)
+
+            if v_abs < 0.055 and -0.36 < u < 0.32:
+                buf.put(x, y, "o" if u > 0.22 else "|", 3 if depth_tone >= 2 else 1)
+                continue
+
+            uv = v_abs / flap_open
+            fu = u - 0.14
+            fv = uv - 0.04
+            fr = math.hypot(fu * 1.15, fv * 0.86)
+            f_ang = math.atan2(fu, fv + 0.001)
+            f_lim = 0.54 + 0.14 * math.cos(f_ang * 2.1 - 0.45) - 0.08 * math.sin(f_ang * 3.0)
+            hit = False
+            margin = 1.0
+            if fv >= 0.0 and fu > -0.22 and fr < f_lim:
+                hit = True
+                margin = fr / f_lim
+            else:
+                hu = u + 0.28
+                hv = uv - 0.03
+                hr = math.hypot(hu * 1.1, hv * 1.02)
+                h_ang = math.atan2(hu, hv + 0.001)
+                h_lim = 0.42 + 0.10 * math.cos(h_ang * 2.0 + 0.5)
+                if hv >= 0.0 and hu < 0.22 and hr < h_lim:
+                    hit = True
+                    margin = hr / h_lim
+            if not hit:
+                continue
+
+            shimmer = 0.5 + 0.5 * math.sin(uv * 11.0 + u * 8.0 - flap_phase * 1.4)
+            is_spot = margin > 0.72 and math.sin(u * 24.0 + uv * 18.0) > 0.55
+            shade = 0.96 if is_spot else (0.78 if margin > 0.82 else clamp(0.32 + shimmer * 0.52, 0.18, 0.92))
+            ch = "*" if is_spot else ramp_char(charset, shade)
+            tone = (3 if (is_spot or shimmer > 0.74) else (1 if margin > 0.82 else 2)) if depth_tone >= 2 else (1 if shimmer > 0.5 else 0)
+            buf.put(x, y, ch, tone)
 
 
 def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
@@ -237,28 +376,39 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         state["by"] = rows * 0.5
         state["dust"] = [
             {
-                "phase": i * 0.42 + rng.next() * 0.5,
-                "ox": (rng.next() - 0.5) * 6.0,
-                "oy": (rng.next() - 0.5) * 3.0,
+                "lag": 0.08 + i * 0.11,
+                "ox": (rng.next() - 0.5) * 4.5,
+                "oy": (rng.next() - 0.5) * 2.5,
             }
-            for i in range(12)
+            for i in range(18)
         ]
 
     eff_t = t * state["speed"]
-    tx = cols * 0.5 + math.sin(eff_t * 1.15) * (cols * 0.28)
-    ty = rows * 0.5 + math.sin(eff_t * 2.3) * (rows * 0.22)
-    follow = 1.0 if t == 0.0 else min(1.0, dt * 4.5)
+    comp_span = max(10.0, cols * 0.19)
+    cx2 = cols * 0.5 + math.cos(eff_t * 0.85 + 1.8) * (cols * 0.34)
+    cy2 = rows * 0.5 + math.sin(eff_t * 1.7 + 1.8) * (rows * 0.28)
+    dx2 = -math.sin(eff_t * 0.85 + 1.8) * (cols * 0.34) * 0.85
+    dy2 = math.cos(eff_t * 1.7 + 1.8) * (rows * 0.28) * 1.7 / ASPECT
+    _raster_butterfly(buf, cx2, cy2, comp_span, math.atan2(dy2, dx2), eff_t * 7.5 + 1.2, 1, state["charset"])
+
+    tx = cols * 0.5 + math.sin(eff_t * 1.05) * (cols * 0.29)
+    ty = rows * 0.5 + math.sin(eff_t * 2.10) * (rows * 0.22)
+    follow = 1.0 if t == 0.0 else min(1.0, dt * 5.0)
     state["bx"] += (tx - state["bx"]) * follow
     state["by"] += (ty - state["by"]) * follow
 
-    for i, d in enumerate(state["dust"]):
-        age = eff_t - d["phase"] * 0.32
-        dx = cols * 0.5 + math.sin(age * 1.15) * (cols * 0.28) + d["ox"]
-        dy = rows * 0.5 + math.sin(age * 2.3) * (rows * 0.22) + d["oy"] + math.sin(eff_t * 2.0 + i) * 0.6
-        buf.put(dx, dy, "*" if i % 3 == 0 else ".", 1 if i % 2 == 0 else 0)
+    vx = math.cos(eff_t * 1.05) * (cols * 0.29) * 1.05
+    vy = math.cos(eff_t * 2.10) * (rows * 0.22) * 2.10 / ASPECT
+    heading = math.atan2(vy, vx)
 
-    frame_idx = math.floor(eff_t * 9.0) % len(BUTTERFLY_FRAMES)
-    buf.draw_sprite(BUTTERFLY_FRAMES[frame_idx], state["bx"], state["by"], 2, False, "o*Y")
+    for i, d in enumerate(state["dust"]):
+        past_t = eff_t - d["lag"]
+        px = cols * 0.5 + math.sin(past_t * 1.05) * (cols * 0.29) + d["ox"]
+        py = rows * 0.5 + math.sin(past_t * 2.10) * (rows * 0.22) + d["oy"] + math.sin(eff_t * 3.0 + i) * 0.5
+        buf.put(px, py, "*" if i < 5 else ("+" if i < 11 else "."), 3 if i < 6 else (1 if i < 12 else 0))
+
+    hero_span = max(16.0, cols * 0.36)
+    _raster_butterfly(buf, state["bx"], state["by"], hero_span, heading, eff_t * 8.2, 2, state["charset"])
 `,
 
   eye: `
@@ -276,55 +426,65 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     eff_t = t * state["speed"]
     blink_cycle = eff_t % 3.6
     openness = 1.0
-    if blink_cycle > 3.25:
-        bp = (blink_cycle - 3.25) / 0.35
-        openness = abs(math.cos(bp * math.pi))
+    if blink_cycle > 3.22:
+        openness = abs(math.cos(((blink_cycle - 3.22) / 0.38) * math.pi))
 
-    target_gx = math.sin(eff_t * 0.9) * 0.45
-    target_gy = math.sin(eff_t * 0.55) * 0.25
-    lerp_k = 1.0 if t == 0.0 else min(1.0, dt * 10.0)
+    target_gx = math.sin(eff_t * 0.95) * 0.58 + math.sin(eff_t * 2.1) * 0.16
+    target_gy = math.sin(eff_t * 0.62) * 0.30
+    lerp_k = 1.0 if t == 0.0 else min(1.0, dt * 9.0)
     state["gaze_x"] += (target_gx - state["gaze_x"]) * lerp_k
     state["gaze_y"] += (target_gy - state["gaze_y"]) * lerp_k
 
     cx = cols * 0.5
-    cy = rows * 0.5
-    rx = max(10.0, cols * 0.34)
-    ry = max(4.0, rows * 0.36) * max(0.08, openness)
-    iris_r = max(3.0, min(rx * ASPECT * 0.52, rows * 0.26))
-    pupil_r = iris_r * 0.44
-    iris_cx = cx + state["gaze_x"] * (rx * 0.32)
-    iris_cy = cy + state["gaze_y"] * (rows * 0.16)
+    cy = rows * 0.52
+    rx = max(14.0, cols * 0.43)
+    ry = max(5.0, rows * 0.40) * max(0.06, openness)
+    iris_r = max(4.5, min(rx * ASPECT * 0.54, rows * 0.34))
+    pupil_r = iris_r * (0.42 + 0.06 * math.sin(eff_t * 1.8))
+    iris_cx = cx + state["gaze_x"] * (rx * 0.34)
+    iris_cy = cy + state["gaze_y"] * (rows * 0.18)
 
     for y in range(rows):
         for x in range(cols):
             nx = (x - cx) / rx
-            if abs(nx) > 1.04:
+            if abs(nx) > 1.05:
                 continue
-            lid_h = max(0.0, 1.0 - nx * nx) * ry
+            arch = max(0.0, 1.0 - nx * nx)
+            lid_h = arch * ry
             dy = y - cy
             abs_dy = abs(dy)
-            if abs(abs_dy - lid_h) < 0.72:
-                if openness < 0.2:
-                    ch = "-"
-                elif dy < 0:
-                    ch = "/" if nx < -0.35 else ("\\\\" if nx > 0.35 else "-")
-                else:
-                    ch = "\\\\" if nx < -0.35 else ("/" if nx > 0.35 else "_")
-                buf.put(x, y, ch, 2)
+
+            if -lid_h - 1.9 < dy < -lid_h and openness > 0.35 and abs(nx) < 0.88 and (x % 3 == 0):
+                buf.put(x, y, "\\\\" if nx < -0.15 else ("/" if nx > 0.15 else "|"), 1)
                 continue
+
+            if abs(abs_dy - lid_h) < 0.78:
+                if openness < 0.18:
+                    ch = "="
+                elif dy < 0:
+                    ch = "/" if nx < -0.38 else ("\\\\" if nx > 0.38 else "=")
+                else:
+                    ch = "\\\\" if nx < -0.38 else ("/" if nx > 0.38 else "_")
+                buf.put(x, y, ch, 3)
+                continue
+
             if abs_dy < lid_h:
                 idx = (x - iris_cx) * ASPECT
                 idy = y - iris_cy
                 d = math.hypot(idx, idy)
                 if d <= pupil_r:
-                    is_glint = idx < -pupil_r * 0.2 and idy < -pupil_r * 0.1 and d > pupil_r * 0.2
-                    buf.put(x, y, "*" if is_glint else "@", 3 if is_glint else 0)
+                    is_glint = idx < -pupil_r * 0.18 and idy < -pupil_r * 0.08 and d > pupil_r * 0.18
+                    is_glint2 = idx > pupil_r * 0.35 and idy > pupil_r * 0.28 and d < pupil_r * 0.78
+                    buf.put(x, y, "*" if is_glint else ("+" if is_glint2 else "@"), 3 if (is_glint or is_glint2) else 0)
                 elif d <= iris_r:
+                    ang = math.atan2(idy, idx)
                     radial = 1.0 - (d - pupil_r) / max(0.1, iris_r - pupil_r)
-                    ch = ramp_char(state["charset"], 0.35 + radial * 0.55)
-                    buf.put(x, y, ch, 3 if radial > 0.55 else 2)
+                    fibers = 0.5 + 0.5 * math.sin(ang * 14.0 + d * 1.4 - eff_t * 1.2)
+                    shade = clamp(0.28 + radial * 0.45 + fibers * 0.25, 0.16, 0.98)
+                    buf.put(x, y, ramp_char(state["charset"], shade), 1 if d > iris_r * 0.86 else (3 if radial > 0.45 else 2))
                 else:
-                    buf.put(x, y, ".", 0)
+                    sclera = clamp(0.25 - abs(nx) * 0.18, 0.06, 0.25)
+                    buf.put(x, y, ":" if sclera > 0.15 else ".", 0)
 `,
 
   cat: `
@@ -333,33 +493,90 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     buf.clear()
 
     eff_t = t * state["speed"]
-    cx = math.floor(cols * 0.48)
-    cy = math.floor(rows * 0.54)
+    cx = cols * 0.44
+    ground_y = rows - 2
+    scale = min(cols * ASPECT, rows) / 22.0
+    breathe = math.sin(eff_t * 2.2) * 0.35 * scale
+
+    body_cx = cx
+    body_cy = ground_y - 5.2 * scale + breathe * 0.4
+    body_rx = 7.4 * scale / ASPECT
+    body_ry = 5.4 * scale
+
+    head_cx = cx
+    head_cy = ground_y - 12.2 * scale + breathe
+    head_rx = 6.2 * scale / ASPECT
+    head_ry = 4.3 * scale
+
+    for x in range(math.floor(cx - body_rx * 1.4), math.ceil(cx + body_rx * 2.0) + 1):
+        buf.put(x, ground_y, "-" if x % 2 == 0 else ".", 0)
+
+    tail_segs = 22
+    for s in range(tail_segs + 1):
+        u = s / tail_segs
+        wave = math.sin(eff_t * 3.1 - u * 4.4) * (1.2 + u * 4.2) * scale
+        tx = body_cx + body_rx * 0.75 + u * 10.5 * scale / ASPECT + wave * 0.85
+        ty = ground_y - 1.2 * scale - (u ** 0.85) * 11.5 * scale + math.cos(eff_t * 2.4 - u * 3.0) * 0.9 * scale
+        thickness = 1 if u > 0.8 else 2
+        for ox in range(-thickness, thickness + 1):
+            ch = "@" if u > 0.85 else (":" if abs(ox) == thickness else "#")
+            buf.put(tx + ox, ty, ch, 3 if u > 0.7 else 2)
+
+    for y in range(max(0, math.floor(body_cy - body_ry - 1)), ground_y):
+        for x in range(max(0, math.floor(body_cx - body_rx - 1)), min(cols - 1, math.ceil(body_cx + body_rx + 1)) + 1):
+            nx = (x - body_cx) / body_rx
+            ny = (y - body_cy) / body_ry
+            d = nx * nx * (1.0 + ny * 0.22) + ny * ny
+            if d <= 1.0:
+                shade = clamp(0.85 - d * 0.55 - nx * 0.15, 0.18, 0.92)
+                buf.put(x, y, ramp_char(state["charset"], shade), 1 if d > 0.82 else 2)
+
+    ear_flick = 0.8 if (eff_t % 5.2) > 4.9 else 0.0
+    for side in (-1, 1):
+        tip_x = head_cx + side * (head_rx * 0.74) + (ear_flick if side == 1 else 0.0)
+        tip_y = head_cy - head_ry * 1.65 + (abs(ear_flick) * 0.4 if side == 1 else 0.0)
+        base_y = head_cy - head_ry * 0.45
+        for y in range(max(0, math.floor(tip_y)), math.ceil(base_y) + 1):
+            frac = clamp((y - tip_y) / max(1.0, base_y - tip_y), 0.0, 1.0)
+            half_span = frac * 2.8 * scale / ASPECT
+            mid_x = tip_x - side * frac * 1.4 * scale / ASPECT
+            for x in range(math.floor(mid_x - half_span), math.ceil(mid_x + half_span) + 1):
+                inner = abs(x - mid_x) < half_span * 0.48 and frac > 0.35
+                buf.put(x, y, ":" if inner else "#", 3 if inner else 2)
+
+    for y in range(max(0, math.floor(head_cy - head_ry - 1)), min(rows - 1, math.ceil(head_cy + head_ry + 1)) + 1):
+        for x in range(max(0, math.floor(head_cx - head_rx - 1)), min(cols - 1, math.ceil(head_cx + head_rx + 1)) + 1):
+            nx = (x - head_cx) / head_rx
+            ny = (y - head_cy) / head_ry
+            d = nx * nx + ny * ny
+            if d <= 1.0:
+                shade = clamp(0.88 - d * 0.52, 0.22, 0.95)
+                buf.put(x, y, ramp_char(state["charset"], shade), 1 if d > 0.84 else 2)
 
     auto_blink = (eff_t % 4.0) > 3.72
-    eye_str = "-   -" if auto_blink else "o   o"
-    cat_lines = [
-        "  /\\\\_/\\\\   ",
-        f" ( {eye_str} ) ",
-        " =( ^ )=  ",
-        "  /   \\\\   ",
-        " (|   |)  ",
-        "  \\\\___/   ",
-    ]
-    breathe_y = -0.3 if math.sin(eff_t * 2.1) > 0.7 else 0.0
-    buf.draw_sprite(cat_lines, cx, cy + breathe_y, 2, False, "o^")
+    gaze_off = math.sin(eff_t * 0.9) * 0.8
+    eye_y = math.floor(head_cy - 0.5 * scale)
+    eye_sep = max(3, math.floor(head_rx * 0.42))
+    for side in (-1, 1):
+        ex = head_cx + side * eye_sep + gaze_off
+        if auto_blink:
+            buf.put(ex - 1, eye_y, "-", 3)
+            buf.put(ex, eye_y, "-", 3)
+            buf.put(ex + 1, eye_y, "-", 3)
+        else:
+            buf.put(ex - 1, eye_y, "(", 3)
+            buf.put(ex, eye_y, "@", 3)
+            buf.put(ex + 1, eye_y, ")", 3)
 
-    tail_base_x = cx + 5
-    tail_base_y = cy + 2
-    for s in range(6):
-        sway = math.sin(eff_t * 2.8 - s * 0.55) * (0.7 + s * 0.28)
-        tx = tail_base_x + s * 0.85 + sway * 0.6
-        ty = tail_base_y - s * 0.75 + math.cos(eff_t * 2.2 + s * 0.4) * 0.35
-        ch = "~" if s == 5 else (")" if s % 2 == 0 else "(")
-        buf.put(tx, ty, ch, 3 if s >= 4 else 1)
+    buf.put(head_cx, eye_y + 2, "v", 3)
+    buf.put(head_cx - 1, eye_y + 3, "\\\\", 1)
+    buf.put(head_cx + 1, eye_y + 3, "/", 1)
 
-    for dx in range(-6, 9):
-        buf.put(cx + dx, cy + 4, "-" if dx % 2 == 0 else ".", 0)
+    w_bend = math.sin(eff_t * 4.2) * 0.45
+    for side in (-1, 1):
+        for k in range(1, 6):
+            buf.put(head_cx + side * (head_rx * 0.72 + k), eye_y + 1 + w_bend * (k / 5.0), "-", 1)
+            buf.put(head_cx + side * (head_rx * 0.72 + k), eye_y + 2 + (1 if k > 3 else 0), "_", 1)
 `,
 
   dog: `
@@ -368,50 +585,78 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     buf.clear()
 
     eff_t = t * state["speed"]
-    wag_idx = math.floor(t * (9.0 * state["speed"])) % 4
-    tails = ["\\\\", "|", "/", "|"]
-    tail_ch = tails[wag_idx]
-    tail_tip = "\\\\" if wag_idx == 0 else ("/" if wag_idx == 2 else "^")
+    ground_y = rows - 2
+    scale = min(cols * ASPECT, rows) / 22.0
+    lift = abs(math.sin(eff_t * 3.4)) * 0.8 * scale
 
-    pant = math.sin(eff_t * 5.0) > 0.15
-    head_bob = -1 if math.sin(eff_t * 3.4) > 0.35 else 0
-    cx = math.floor(cols * 0.5)
-    base_y = math.floor(rows * 0.58)
+    cx = cols * 0.45
+    body_cx = cx + 1.5 * scale / ASPECT
+    body_cy = ground_y - 5.8 * scale - lift * 0.85
+    body_rx = 9.0 * scale / ASPECT
+    body_ry = 4.2 * scale
 
-    head = [
-        "   /^-----^\\\\  ",
-        "  /  o   o  \\\\ ",
-        " ( ==  Y  == )",
-        "   \\\\   U   /  " if pant else "   \\\\  ---  /  ",
-    ]
-    body = [
-        "    /====\\\\    ",
-        "   /|    |\\\\   ",
-        "  / |____| \\\\  ",
-        "    ||  ||    ",
-    ]
-    buf.draw_sprite(head, cx - 2, base_y - 3 + head_bob * 0.4, 2, False, "oU")
-    buf.draw_sprite(body, cx - 2, base_y + 1, 1, False, "=")
+    head_cx = cx - 6.2 * scale / ASPECT
+    head_cy = ground_y - 11.4 * scale - lift
+    head_rx = 5.4 * scale / ASPECT
+    head_ry = 4.1 * scale
 
-    buf.put(cx + 4, base_y + 1, tail_ch, 3)
-    buf.put(cx + 5 + (1 if wag_idx == 2 else (-1 if wag_idx == 0 else 0)), base_y, tail_tip, 3)
+    for x in range(2, cols - 2):
+        buf.put(x, ground_y, "_" if x % 4 == 0 else ".", 0)
 
-    for dx in range(-10, 11):
-        buf.put(cx + dx, base_y + 4, "_" if dx % 3 == 0 else ".", 0)
+    wag_swing = math.sin(t * (11.0 * state["speed"])) * 0.95
+    for s in range(15):
+        u = s / 14.0
+        ang = -0.85 + wag_swing * (0.65 + u * 0.65)
+        tx = body_cx + body_rx * 0.86 + math.cos(ang) * u * 7.5 * scale / ASPECT
+        ty = body_cy - 0.8 * scale + math.sin(ang) * u * 7.5 * scale
+        buf.put(tx, ty, "@" if u > 0.7 else "#", 3 if u > 0.55 else 2)
+        buf.put(tx + 1, ty, "*" if u > 0.7 else "=", 3 if u > 0.55 else 1)
+
+    for lx_off in (-0.58, -0.22, 0.34, 0.66):
+        lx = body_cx + lx_off * body_rx
+        leg_bottom = min(ground_y - 1, body_cy + body_ry + 2.2 * scale)
+        for y in range(math.floor(body_cy + body_ry * 0.5), math.ceil(leg_bottom) + 1):
+            buf.put(lx, y, "|", 1)
+            buf.put(lx + 1, y, "#", 1)
+
+    for y in range(max(0, math.floor(body_cy - body_ry - 1)), min(ground_y - 1, math.ceil(body_cy + body_ry + 1)) + 1):
+        for x in range(max(0, math.floor(body_cx - body_rx - 1)), min(cols - 1, math.ceil(body_cx + body_rx + 1)) + 1):
+            nx = (x - body_cx) / body_rx
+            ny = (y - body_cy) / body_ry
+            d = nx * nx + ny * ny
+            if d <= 1.0:
+                is_collar = -0.78 < nx < -0.58
+                buf.put(x, y, "=" if is_collar else ramp_char(state["charset"], clamp(0.84 - d * 0.5, 0.2, 0.9)), 3 if is_collar else 2)
+
+    for y in range(max(0, math.floor(head_cy - head_ry - 1)), min(ground_y - 1, math.ceil(head_cy + head_ry + 1)) + 1):
+        for x in range(max(0, math.floor(head_cx - head_rx * 1.35)), min(cols - 1, math.ceil(head_cx + head_rx + 1)) + 1):
+            nx = (x - head_cx) / head_rx
+            ny = (y - head_cy) / head_ry
+            d_head = nx * nx + ny * ny
+            sx = (x - (head_cx - head_rx * 0.85)) / (head_rx * 0.65)
+            sy = (y - (head_cy + head_ry * 0.22)) / (head_ry * 0.52)
+            d_snout = sx * sx + sy * sy
+            if d_head <= 1.0 or d_snout <= 1.0:
+                d = min(d_head, d_snout)
+                buf.put(x, y, ramp_char(state["charset"], clamp(0.88 - d * 0.52, 0.22, 0.94)), 1 if d > 0.8 else 2)
+
+    ear_lift = math.sin(eff_t * 6.8) * 0.9
+    for ey in range(max(4, math.floor(5.2 * scale))):
+        ex = head_cx + head_rx * 0.45 + ey * 0.35 + ear_lift * 0.3
+        py = head_cy - head_ry * 0.5 + ey - max(0.0, -ear_lift) * 0.4
+        buf.put(ex, py, "#", 1)
+        buf.put(ex + 1, py, "%", 1)
+        buf.put(ex + 2, py, ":", 0)
+
+    buf.put(head_cx - head_rx * 0.28, head_cy - head_ry * 0.22, "@", 3)
+    buf.put(head_cx - head_rx * 1.38, head_cy + head_ry * 0.12, "@", 3)
+    if math.sin(eff_t * 6.5) > -0.1:
+        tongue_len = 2 if math.sin(eff_t * 6.5) > 0.55 else 1
+        for tl in range(1, tongue_len + 1):
+            buf.put(head_cx - head_rx * 1.05, head_cy + head_ry * 0.65 + tl, "U" if tl == tongue_len else "|", 3)
 `,
 
   rocket: `
-ROCKET_BODY = [
-    "    /\\\\    ",
-    "   /  \\\\   ",
-    "  | /\\\\ |  ",
-    "  |(oo)|  ",
-    "  |    |  ",
-    " /| || |\\\\ ",
-    "/_|_||_|_\\\\",
-]
-
-
 def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     buf = state["buf"]
     buf.clear()
@@ -425,48 +670,81 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
             {
                 "x": rng.next() * cols,
                 "y": rng.next() * rows,
-                "sp": 4.0 + rng.next() * 12.0,
-                "ch": "*" if rng.next() > 0.6 else ".",
+                "sp": 5.0 + rng.next() * 18.0,
+                "bright": rng.next(),
             }
-            for _ in range(28)
+            for _ in range(42)
+        ]
+        state["plume"] = [
+            {
+                "age_off": rng.next(),
+                "spread": (rng.next() - 0.5) * 2.0,
+                "sp": 1.4 + rng.next() * 2.2,
+            }
+            for _ in range(32)
         ]
         state["rx"] = cols * 0.5
 
     eff_t = t * state["speed"]
     cycle = eff_t % 10.0
-    is_launching = cycle > 3.2
-    star_mult = 2.6 if is_launching else 0.7
+    is_launching = cycle > 2.8
+    star_mult = 2.8 if is_launching else 0.65
 
     for st in state["stars"]:
         sy = (st["y"] + eff_t * st["sp"] * star_mult) % rows
-        buf.put(st["x"], sy, "|" if (is_launching and st["sp"] > 11.0) else st["ch"], 1 if st["ch"] == "*" else 0)
+        ch = "|" if (is_launching and st["sp"] > 14.0) else ("*" if st["bright"] > 0.7 else ".")
+        buf.put(st["x"], sy, ch, 2 if st["bright"] > 0.75 else 0)
 
-    target_x = cols * 0.5 + math.sin(eff_t * 1.4) * (cols * 0.08)
+    target_x = cols * 0.5 + math.sin(eff_t * 1.15) * (cols * 0.10)
     state["rx"] += (target_x - state["rx"]) * (1.0 if t == 0.0 else min(1.0, dt * 7.0))
 
-    if cycle < 3.2:
-        ry = rows * 0.6 + math.sin(eff_t * 18.0) * 0.35
-    elif cycle < 7.2:
-        p = (cycle - 3.2) / 4.0
-        ry = rows * 0.6 - p * p * (rows + 10.0)
+    if cycle < 2.8:
+        ry = rows * 0.50 + math.sin(eff_t * 24.0) * 0.35
+    elif cycle < 7.0:
+        p = (cycle - 2.8) / 4.2
+        ry = rows * 0.50 - p * p * (rows + 14.0)
     else:
-        p = (cycle - 7.2) / 2.8
-        ry = rows + 6.0 - p * (rows * 0.4 + 6.0)
+        p = (cycle - 7.0) / 3.0
+        ry = rows + 10.0 - smoothstep(0.0, 1.0, p) * (rows * 0.50 + 10.0)
 
-    jitter_x = math.sin(eff_t * 42.0) * 0.6 if is_launching else 0.0
+    jitter_x = math.sin(eff_t * 46.0) * 0.65 if is_launching else math.sin(eff_t * 30.0) * 0.25
     cx = state["rx"] + jitter_x
+    rock_h = max(10, math.floor(rows * 0.54))
+    rock_half_w = max(3.6, cols * 0.068)
+    nose_y = ry - rock_h * 0.52
+    tail_y = ry + rock_h * 0.48
 
-    flame_len = 6 if is_launching else 3
-    flame_chars = ["V", "v", "*", "^", ":"]
-    for f in range(flame_len):
-        spread = max(0, 2 - math.floor(f * 0.45))
-        for dx in range(-spread, spread + 1):
-            flick = math.sin(eff_t * 24.0 + f * 1.9 + dx * 2.3)
-            if flick > -0.35 or f < 2:
-                ch = flame_chars[(f + math.floor(eff_t * 16.0 + abs(dx))) % len(flame_chars)]
-                buf.put(cx + dx, ry + 4.0 + f, ch, 3 if f < 2 else (2 if f < 4 else 1))
+    plume_len = rows * (0.46 if is_launching else 0.24)
+    for i, pl in enumerate(state["plume"]):
+        age = (eff_t * pl["sp"] + pl["age_off"]) % 1.0
+        py = tail_y + 0.5 + age * plume_len
+        spread = pl["spread"] * (rock_half_w * 0.42 + age * rock_half_w * 1.55)
+        px = cx + spread + math.sin(eff_t * 18.0 + i) * 0.4
+        ch = "@" if age < 0.25 else ("#" if age < 0.48 else ("*" if age < 0.72 else (":" if age < 0.88 else ".")))
+        tone = 3 if age < 0.32 else (2 if age < 0.65 else (1 if age < 0.85 else 0))
+        buf.put(px, py, ch, tone)
 
-    buf.draw_sprite(ROCKET_BODY, cx, ry, 2, False, "o/\\\\")
+    for y in range(math.floor(nose_y), math.ceil(tail_y) + 1):
+        ny = clamp((y - nose_y) / max(1.0, tail_y - nose_y), 0.0, 1.0)
+        if ny < 0.32:
+            half_w = rock_half_w * ((ny / 0.32) ** 0.72)
+        else:
+            half_w = rock_half_w * (1.0 - (ny - 0.32) * 0.12)
+        fin_extra = (((ny - 0.62) / 0.38) * (rock_half_w * 1.05)) if ny > 0.62 else 0.0
+        total_half = math.ceil(half_w + fin_extra)
+
+        for dx in range(-total_half, total_half + 1):
+            adx = abs(dx)
+            if adx <= half_w:
+                pd = math.hypot((dx * ASPECT) / (rock_half_w * 0.28), (ny - 0.44) / 0.11)
+                if pd < 1.0:
+                    buf.put(cx + dx, y, "O" if pd < 0.55 else "o", 3)
+                else:
+                    cyl = 1.0 - ((adx / max(0.5, half_w)) ** 2)
+                    ch = "^" if ny < 0.12 else ramp_char(state["charset"], clamp(0.35 + cyl * 0.58, 0.2, 0.95))
+                    buf.put(cx + dx, y, ch, 3 if (ny < 0.22 or cyl > 0.65) else 2)
+            elif fin_extra > 0.0 and adx <= half_w + fin_extra:
+                buf.put(cx + dx, y, "/" if dx < 0 else "\\\\", 1)
 `,
 
   heart: `
@@ -477,13 +755,14 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     eff_t = t * state["speed"]
     beat_p = (eff_t * 1.15) % 1.0
     lub = math.exp(-(((beat_p - 0.14) / 0.065) ** 2))
-    dub = 0.65 * math.exp(-(((beat_p - 0.32) / 0.075) ** 2))
+    dub = 0.68 * math.exp(-(((beat_p - 0.32) / 0.075) ** 2))
     pulse = lub + dub
-    scale = 1.0 + pulse * 0.16
+    scale = 1.0 + pulse * 0.18
 
     cx = cols * 0.5
     cy = rows * 0.52
-    radius = min(cols * ASPECT, rows) * 0.38 * scale
+    radius = min(cols * ASPECT, rows) * 0.44 * scale
+    wave_expand = beat_p * 1.55
 
     for y in range(rows):
         for x in range(cols):
@@ -491,13 +770,23 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
             ny = -(y - cy) / radius
             a = nx * nx + ny * ny - 1.0
             val = a * a * a - nx * nx * ny * ny * ny
+
             if val <= 0.0:
-                depth = clamp(((-val) ** 0.25) + pulse * 0.25, 0.1, 1.0)
-                ch = ramp_char(state["charset"], depth)
-                tone = 3 if depth > 0.76 else (2 if depth > 0.48 else 1)
+                depth = (-val) ** 0.26
+                light = clamp(depth * 0.72 + (-nx * 0.24 + ny * 0.28) + pulse * 0.24, 0.14, 1.0)
+                ch = ramp_char(state["charset"], light)
+                tone = 3 if light > 0.78 else (2 if light > 0.46 else 1)
                 buf.put(x, y, ch, tone)
-            elif val < 0.22 + pulse * 0.26:
-                buf.put(x, y, ":" if val < 0.08 else ".", 0)
+            else:
+                ring_scale = 1.0 + wave_expand
+                rnx = nx / ring_scale
+                rny = ny / ring_scale
+                ra = rnx * rnx + rny * rny - 1.0
+                r_val = ra * ra * ra - rnx * rnx * rny * rny * rny
+                if abs(r_val) < 0.18 and 0.08 < beat_p < 0.88:
+                    buf.put(x, y, ":" if beat_p < 0.42 else ".", 1 if beat_p < 0.38 else 0)
+                elif val < 0.20 + pulse * 0.28:
+                    buf.put(x, y, "+" if val < 0.08 else ".", 1)
 `,
 
   tree: `
@@ -510,70 +799,76 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         state["init"] = True
         state["init_cols"] = cols
         state["init_rows"] = rows
-        state["leaves"] = [
-            {
-                "x": cols * (0.28 + rng.next() * 0.44),
-                "y": rows * (0.15 + rng.next() * 0.65),
-                "vy": 1.6 + rng.next() * 2.0,
-                "phase": rng.next() * math.pi * 2.0,
-                "ch": "," if rng.next() > 0.5 else "*",
-            }
-            for _ in range(14)
-        ]
+        leaves = []
+        for _ in range(24):
+            lx = cols * (0.20 + rng.next() * 0.60)
+            ly = rows * (0.12 + rng.next() * 0.72)
+            lvy = 1.8 + rng.next() * 2.6
+            lph = rng.next() * math.pi * 2.0
+            r1 = rng.next()
+            if r1 > 0.55:
+                lch = "*"
+            else:
+                r2 = rng.next()
+                lch = "," if r2 > 0.3 else "~"
+            leaves.append({"x": lx, "y": ly, "vy": lvy, "phase": lph, "ch": lch})
+        state["leaves"] = leaves
 
     direction = -1 if state["direction"] == "left" else 1
     eff_t = t * state["speed"]
-    wind = direction * 1.1 + math.sin(eff_t * 1.7) * 0.8
+    wind = direction * 1.3 + math.sin(eff_t * 1.6) * 0.95
 
-    cx = math.floor(cols * 0.5)
+    cx = cols * 0.5
     ground_y = rows - 2
 
-    for x in range(2, cols - 2):
-        buf.put(x, ground_y, "," if x % 5 == 0 else "_", 0)
+    for x in range(cols):
+        hill = 1 if math.sin(x * 0.14) > 0.45 else 0
+        buf.put(x, ground_y - hill, "," if x % 3 == 0 else "_", 0)
+        if hill:
+            buf.put(x, ground_y, ".", 0)
 
-    trunk_top = math.floor(rows * 0.55)
+    trunk_top = math.floor(rows * 0.48)
     for y in range(trunk_top, ground_y):
         h_ratio = (ground_y - y) / max(1, ground_y - trunk_top)
-        sway = math.floor(wind * 0.25 * h_ratio + 0.5)
-        half = 2 if y >= ground_y - 2 else 1
+        sway = wind * 0.55 * h_ratio * h_ratio
+        half = 3 if y >= ground_y - 2 else (2 if y >= ground_y - 5 else 1)
         for dx in range(-half, half + 1):
-            ch = "|" if (dx == -half or dx == half) else "#"
-            buf.put(cx + sway + dx, y, ch, 1)
+            ch = "|" if abs(dx) == half else "#"
+            buf.put(cx + sway + dx, y, ch, 1 if abs(dx) == 0 else 0)
 
-    canopy_cy = math.floor(rows * 0.36)
-    canopy_rx = max(8, math.floor(cols * 0.22))
-    canopy_ry = max(4, math.floor(rows * 0.26))
-    for y in range(1, trunk_top + 2):
-        height_factor = clamp((ground_y - y) / rows, 0.0, 1.0)
-        row_sway = math.sin(eff_t * 2.1 + y * 0.35) * 0.8 + wind * height_factor * 1.4
+    lobes = (
+        (0.0, -0.22, 0.24, 0.26),
+        (-0.15, -0.09, 0.19, 0.21),
+        (0.15, -0.10, 0.19, 0.21),
+    )
+    base_cy = rows * 0.50
+
+    for y in range(1, trunk_top + 3):
+        h_factor = clamp((ground_y - y) / rows, 0.0, 1.0)
+        row_sway = math.sin(eff_t * 2.2 + y * 0.32) * 0.95 + wind * h_factor * 1.85
         for x in range(1, cols - 1):
-            nx = (x - (cx + row_sway)) / canopy_rx
-            ny = (y - canopy_cy) / canopy_ry
-            d = nx * nx + ny * ny + math.sin(x * 0.7 + y * 1.1) * 0.14
-            if d < 1.0:
-                shade = clamp(1.0 - d * 0.75 + math.sin(eff_t * 3.0 + x * 0.4) * 0.1, 0.15, 1.0)
-                ch = ramp_char(state["charset"], shade)
-                tone = 3 if shade > 0.72 else (2 if shade > 0.42 else 1)
+            best_d = 9.0
+            for ox, oy, rx, ry in lobes:
+                nx = (x - (cx + ox * cols + row_sway)) / (cols * rx)
+                ny = (y - (base_cy + oy * rows)) / (rows * ry)
+                d = nx * nx + ny * ny + math.sin(x * 0.65 + y * 1.05 - eff_t * 1.8) * 0.13
+                if d < best_d:
+                    best_d = d
+            if best_d < 1.0:
+                light = clamp(1.05 - best_d * 0.78 - ((y / rows) * 0.22) + math.sin(eff_t * 2.8 + x * 0.35) * 0.10, 0.16, 0.98)
+                ch = ramp_char(state["charset"], light)
+                tone = 3 if light > 0.72 else (2 if light > 0.42 else 1)
                 buf.put(x, y, ch, tone)
 
-    span_y = max(4, ground_y - math.floor(rows * 0.22))
+    top_leaf_y = math.floor(rows * 0.18)
+    span_y = max(4, ground_y - top_leaf_y)
     for i, lf in enumerate(state["leaves"]):
-        ly = math.floor(rows * 0.22) + ((lf["y"] + eff_t * lf["vy"]) % span_y)
-        lx = (lf["x"] + eff_t * wind * 2.1 + math.sin(eff_t * 2.5 + lf["phase"]) * 2.4) % cols
+        ly = top_leaf_y + ((lf["y"] + eff_t * lf["vy"]) % span_y)
+        lx = (lf["x"] + eff_t * wind * 2.6 + math.sin(eff_t * 2.8 + lf["phase"]) * 2.8) % cols
         buf.put(lx, ly, lf["ch"], 3 if i % 3 == 0 else 2)
 `,
 
   car: `
-CAR_BASE = [
-    "      ________       ",
-    "   __/  |  \\\\  \\\\__    ",
-    "  |__   |   \\\\____\\\\__ ",
-    " [===|___________|==]",
-    "     (o)       (o)   ",
-]
-WHEEL_CHARS = ["o", "+", "x", "*"]
-
-
 def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     buf = state["buf"]
     buf.clear()
@@ -582,39 +877,94 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     eff_t = t * state["speed"]
     road_y = rows - 3
 
-    for i in range(14):
-        sx = (i * 11.7 - eff_t * 3.5 * direction) % cols
-        sy = 2 + (i * 3) % max(3, road_y - 7)
+    for x in range(cols):
+        world_x = math.floor((x + eff_t * 4.5 * direction) % 120.0)
+        b_height = (2 + ((math.floor(world_x / 5.0) * 3) % 5)) if ((world_x * 7 + 3) % 13 < 4) else 0
+        for h in range(1, b_height + 1):
+            sy = road_y - 7 - h
+            if sy >= 1:
+                buf.put(x, sy, "_" if h == b_height else "|", 0)
+
+    for i in range(16):
+        sx = (i * 11.7 - eff_t * 2.2 * direction) % cols
+        sy = 1 + (i * 3) % max(3, road_y - 10)
         buf.put(sx, sy, "+" if i % 4 == 0 else ".", 0)
 
     for x in range(cols):
         buf.put(x, road_y + 1, "_", 0)
-        dash = math.floor((x + eff_t * 24.0 * direction) % 8.0)
-        if dash < 4:
+        dash = math.floor((x + eff_t * 30.0 * direction) % 10.0)
+        if dash < 5:
             buf.put(x, road_y, "=", 1)
 
-    car_x = cols * 0.5 + math.sin(eff_t * 1.4) * (cols * 0.1)
-    bounce = -0.35 if (math.floor(eff_t * 14.0) % 4 == 0) else 0.0
-    car_y = road_y - 3 + bounce
+    car_len = max(24, min(38, math.floor(cols * 0.48)))
+    half_l = car_len * 0.5
+    car_x = cols * (0.44 - direction * 0.04) + math.sin(eff_t * 1.25) * (cols * 0.08)
+    bounce = -0.45 if math.sin(eff_t * 18.0) > 0.7 else 0.0
+    wheel_y = road_y - 1.4
+    body_base_y = road_y - 2.4 + bounce
+    body_h = max(6, math.floor(rows * 0.34))
 
-    spoke = WHEEL_CHARS[math.floor(eff_t * 16.0) % len(WHEEL_CHARS)]
-    frames = [line.replace("o", spoke) if idx == 4 else line for idx, line in enumerate(CAR_BASE)]
+    beam_len = math.floor(cols * 0.28)
+    front_x = car_x + direction * (half_l + 1.0)
+    for d in range(beam_len):
+        bx = front_x + d * direction
+        spread = 0.5 + (d / beam_len) * 3.8
+        for dy in range(-math.ceil(spread), math.ceil(spread) + 1):
+            dist_n = abs(dy) / (spread + 0.5)
+            if dist_n > 1.0:
+                continue
+            inten = (1.0 - d / beam_len) * (1.0 - dist_n * 0.65)
+            ch = "=" if inten > 0.65 else ("-" if inten > 0.38 else ".")
+            buf.put(bx, body_base_y - 1.5 + dy, ch, 3 if inten > 0.55 else (1 if inten > 0.25 else 0))
 
-    beam_start = car_x + direction * 11.0
-    for d in range(11):
-        bx = beam_start + d * direction
-        spread = math.floor(d / 4.0)
-        for dy in range(-spread, spread + 1):
-            ch = "=" if d < 4 else ("-" if d < 8 else ".")
-            buf.put(bx, car_y + 1 + dy, ch, 3 if d < 5 else 1)
+    for p in range(6):
+        age = (eff_t * 3.8 + p * 0.166) % 1.0
+        ex = car_x - direction * (half_l + 1.5 + age * 14.0)
+        ey = body_base_y - age * 2.8 + math.sin(eff_t * 7.0 + p) * 0.45
+        buf.put(ex, ey, "o" if age < 0.3 else ("O" if age < 0.65 else "."), 2 if age < 0.35 else 0)
 
-    for p in range(4):
-        age = (eff_t * 3.5 + p * 0.25) % 1.0
-        ex = car_x - direction * (11.0 + age * 10.0)
-        ey = car_y + 2.0 - age * 2.2 + math.sin(eff_t * 6.0 + p) * 0.4
-        buf.put(ex, ey, "o" if age < 0.35 else ("O" if age < 0.7 else "."), 1 if age < 0.4 else 0)
+    for dx in range(-math.ceil(half_l), math.ceil(half_l) + 1):
+        s = (dx * direction) / half_l
+        if abs(s) > 1.0:
+            continue
+        roof_frac = 0.46
+        if -0.68 < s < 0.46:
+            ct = (s + 0.68) / 1.14
+            roof_frac = 0.46 + math.sin(ct * math.pi) * 0.54
+        elif s >= 0.46:
+            roof_frac = 0.46 * (1.0 - ((s - 0.46) / 0.54) * 0.38)
+        top_y = math.floor(body_base_y - body_h * roof_frac)
+        for y in range(top_y, math.floor(body_base_y) + 1):
+            is_win = -0.46 < s < 0.28 and y < body_base_y - body_h * 0.46
+            is_head = s > 0.86 and body_base_y - 2 <= y <= body_base_y - 1
+            is_tail = s < -0.88 and body_base_y - 2 <= y <= body_base_y - 1
+            if is_head:
+                buf.put(car_x + dx, y, "@", 3)
+            elif is_tail:
+                buf.put(car_x + dx, y, "*", 3)
+            elif is_win:
+                buf.put(car_x + dx, y, "_" if y == top_y else "/", 3)
+            else:
+                shade = clamp(0.85 - abs(s) * 0.35 - ((body_base_y - y) / body_h) * 0.2, 0.25, 0.94)
+                buf.put(car_x + dx, y, ramp_char(state["charset"], shade), 3 if y == top_y else 2)
 
-    buf.draw_sprite(frames, car_x, car_y, 2, direction == -1, spoke)
+    wheel_r = max(1.5, min(2.3, rows * 0.095))
+    spoke_angle = eff_t * 14.0 * direction
+    for w_sign in (-0.56, 0.56):
+        wx = car_x + w_sign * half_l
+        for dy in range(-math.ceil(wheel_r), math.ceil(wheel_r) + 1):
+            for dx in range(-math.ceil(wheel_r / ASPECT), math.ceil(wheel_r / ASPECT) + 1):
+                d = math.hypot(dx * ASPECT, dy)
+                if d > wheel_r + 0.15:
+                    continue
+                if d > wheel_r - 0.55:
+                    buf.put(wx + dx, wheel_y + dy, "O", 2)
+                elif d < 0.55:
+                    buf.put(wx + dx, wheel_y + dy, "@", 3)
+                else:
+                    ang = math.atan2(dy, dx * ASPECT) - spoke_angle
+                    on_spoke = abs(math.sin(ang * 2.0)) < 0.42
+                    buf.put(wx + dx, wheel_y + dy, "+" if on_spoke else ".", 3 if on_spoke else 1)
 `,
 
   fire: `
@@ -632,33 +982,37 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
             {
                 "x": rng.next() * cols,
                 "y": rng.next() * rows,
-                "sp": 4.0 + rng.next() * 7.0,
+                "sp": 5.0 + rng.next() * 9.0,
                 "phase": rng.next() * math.pi * 2.0,
+                "big": rng.next() > 0.55,
             }
-            for _ in range(14)
+            for _ in range(26)
         ]
 
     eff_t = t * state["speed"]
+    wind = math.sin(eff_t * 1.1) * 1.1
     denom = max(1, rows - 1)
     for y in range(rows):
         ny = y / denom
-        heat_base = ny ** 1.45
+        heat_base = ny ** 1.28
         for x in range(cols):
-            n1 = math.sin(x * 0.28 + eff_t * 4.2 + state["col_phase"][x] * 0.25)
-            n2 = math.sin(x * 0.55 - eff_t * 7.4 + y * 0.42)
-            n3 = math.cos(x * 0.17 + y * 0.65 + eff_t * 5.8)
-            turb = (n1 * 0.45 + n2 * 0.35 + n3 * 0.2) * 0.32
-            intensity = clamp(heat_base * 1.15 + turb - (1.0 - ny) * 0.22, 0.0, 1.0)
+            sx = x + wind * (1.0 - ny) * 3.0
+            n1 = math.sin(sx * 0.25 + eff_t * 4.8 + state["col_phase"][x] * 0.3)
+            n2 = math.sin(sx * 0.52 - eff_t * 8.4 + y * 0.48)
+            n3 = math.cos(sx * 0.16 + y * 0.72 + eff_t * 6.4)
+            tongue = math.sin(sx * 0.11 - eff_t * 2.2) * 0.16
+            turb = (n1 * 0.42 + n2 * 0.36 + n3 * 0.22) * 0.34 + tongue
+            intensity = clamp(heat_base * 1.22 + turb - (1.0 - ny) * 0.18, 0.0, 1.0)
             if intensity > 0.14:
                 ch = ramp_char(state["charset"], intensity)
-                tone = 3 if intensity > 0.8 else (2 if intensity > 0.55 else (1 if intensity > 0.32 else 0))
+                tone = 3 if intensity > 0.80 else (2 if intensity > 0.54 else (1 if intensity > 0.30 else 0))
                 buf.put(x, y, ch, tone)
 
-    for i, em in enumerate(state["embers"]):
+    for em in state["embers"]:
         ey = (em["y"] - eff_t * em["sp"]) % rows
-        ex = (em["x"] + math.sin(eff_t * 3.0 + em["phase"]) * 2.4) % cols
-        if ey < rows * 0.72:
-            buf.put(ex, ey, "*" if i % 2 == 0 else ".", 3)
+        ex = (em["x"] + math.sin(eff_t * 3.4 + em["phase"]) * 2.8 + wind * 1.5) % cols
+        if ey < rows * 0.78:
+            buf.put(ex, ey, "*" if em["big"] else ".", 3 if em["big"] else 2)
 `,
 
   rain: `
@@ -671,12 +1025,12 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         state["init"] = True
         state["init_cols"] = cols
         state["init_rows"] = rows
-        count = max(36, math.floor((cols * rows) / 28.0))
+        count = max(54, math.floor((cols * rows) / 20.0))
         state["drops"] = [
             {
                 "x": rng.next() * cols,
                 "y": rng.next() * rows,
-                "sp": 14.0 + rng.next() * 18.0,
+                "sp": 14.0 + rng.next() * 22.0,
                 "depth": rng.next(),
             }
             for _ in range(count)
@@ -684,8 +1038,9 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
 
     direction = -1 if state["direction"] == "left" else 1
     eff_t = t * state["speed"]
-    wind = direction * 4.2
+    wind = direction * 4.8
     drop_char = "\\\\" if wind > 1.8 else ("/" if wind < -1.8 else "|")
+    step_x = 1 if wind > 1.8 else (-1 if wind < -1.8 else 0)
     ground_y = rows - 1
 
     for x in range(cols):
@@ -693,17 +1048,21 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
 
     for d in state["drops"]:
         y = (d["y"] + eff_t * d["sp"]) % rows
-        x = (d["x"] + eff_t * wind * (0.6 + d["depth"] * 0.6)) % cols
-        if y >= ground_y - 0.9:
-            buf.put(x - 1, ground_y, ".", 2)
+        x = (d["x"] + eff_t * wind * (0.55 + d["depth"] * 0.65)) % cols
+        if y >= ground_y - 1.1:
+            buf.put(x - 2, ground_y, ".", 1)
+            buf.put(x - 1, ground_y, "(", 2)
             buf.put(x, ground_y, "o" if d["depth"] > 0.5 else "v", 3)
-            buf.put(x + 1, ground_y, ".", 2)
+            buf.put(x + 1, ground_y, ")", 2)
+            buf.put(x + 2, ground_y, ".", 1)
         else:
-            ch = drop_char if d["depth"] > 0.65 else ("'" if d["depth"] > 0.3 else ".")
-            tone = 3 if d["depth"] > 0.72 else (2 if d["depth"] > 0.35 else 1)
+            ch = drop_char if d["depth"] > 0.62 else ("'" if d["depth"] > 0.28 else ".")
+            tone = 3 if d["depth"] > 0.72 else (2 if d["depth"] > 0.34 else 1)
             buf.put(x, y, ch, tone)
-            if d["depth"] > 0.75 and y >= 1:
-                buf.put((x - (1 if wind > 1.8 else (-1 if wind < -1.8 else 0))) % cols, y - 1, ":", 1)
+            if d["depth"] > 0.68 and y >= 1:
+                buf.put((x - step_x) % cols, y - 1, drop_char, 2)
+            if d["depth"] > 0.85 and y >= 2:
+                buf.put((x - step_x * 2) % cols, y - 2, ":", 1)
 `,
 
   waves: `
@@ -715,21 +1074,30 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     eff_t = t * state["speed"]
 
     for x in range(cols):
-        w1 = math.sin(x * 0.16 - eff_t * 2.2 * direction) * (rows * 0.12)
-        w2 = math.sin(x * 0.31 + eff_t * 1.4 * direction) * (rows * 0.06)
-        w3 = math.cos(x * 0.09 - eff_t * 0.9 * direction) * (rows * 0.08)
-        surface_y = rows * 0.44 + w1 + w2 + w3
+        bg_y = rows * 0.26 + math.sin(x * 0.13 - eff_t * 1.1 * direction) * (rows * 0.06)
+        buf.put(x, bg_y, "~", 0)
+
+    t_spray = math.floor(eff_t * 8.0)
+    for x in range(cols):
+        w1 = math.sin(x * 0.15 - eff_t * 2.4 * direction) * (rows * 0.14)
+        w2 = math.sin(x * 0.29 + eff_t * 1.5 * direction) * (rows * 0.07)
+        w3 = math.cos(x * 0.08 - eff_t * 0.95 * direction) * (rows * 0.08)
+        surface_y = rows * 0.42 + w1 + w2 + w3
+
+        if w1 < -rows * 0.10 and (x + t_spray) % 4 == 0:
+            buf.put(x, surface_y - 1.5, ".", 3)
+
         for y in range(rows):
             depth = y - surface_y
             if depth < -0.5:
                 continue
-            if depth < 0.85:
+            if depth < 0.95:
                 buf.put(x, y, "^" if abs(w1) > rows * 0.08 else "~", 3)
             else:
-                norm = clamp(1.0 - depth / (rows * 0.65), 0.12, 0.92)
-                shimmer = math.sin(x * 0.24 - eff_t * 2.6 * direction + y * 0.8) * 0.14
-                ch = ramp_char(state["charset"], clamp(norm + shimmer, 0.1, 0.95))
-                tone = 2 if depth < 3.0 else (1 if depth < 7.5 else 0)
+                norm = clamp(1.0 - depth / (rows * 0.68), 0.12, 0.94)
+                shimmer = math.sin(x * 0.22 - eff_t * 2.8 * direction + y * 0.85) * 0.16
+                ch = ramp_char(state["charset"], clamp(norm + shimmer, 0.1, 0.96))
+                tone = 2 if depth < 3.2 else (1 if depth < 7.8 else 0)
                 buf.put(x, y, ch, tone)
 `,
 
@@ -743,14 +1111,14 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         state["init"] = True
         state["init_cols"] = cols
         state["init_rows"] = rows
-        count = max(42, math.floor((cols * rows) / 24.0))
+        count = max(85, math.floor((cols * rows) / 13.0))
         state["stars"] = [
             {
                 "x": rng.next() * cols,
                 "y": rng.next() * rows,
                 "phase": rng.next() * math.pi * 2.0,
-                "freq": 1.4 + rng.next() * 3.8,
-                "drift": 0.3 + rng.next() * 1.4,
+                "freq": 1.5 + rng.next() * 4.2,
+                "drift": 0.45 + rng.next() * 2.2,
                 "tier": rng.next(),
             }
             for _ in range(count)
@@ -761,24 +1129,28 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         sx = (s["x"] - eff_t * s["drift"]) % cols
         sy = s["y"]
         bright = 0.5 + 0.5 * math.sin(eff_t * s["freq"] + s["phase"])
-        if bright > 0.88 and s["tier"] > 0.55:
-            ch, tone = "*", 3
-        elif bright > 0.68 and s["tier"] > 0.3:
-            ch, tone = "+", 2
-        elif bright > 0.42:
-            ch, tone = ".", 1
+        if bright > 0.88 and s["tier"] > 0.52:
+            buf.put(sx, sy, "*", 3)
+            if bright > 0.94 and s["tier"] > 0.78:
+                buf.put(sx - 1.0, sy, "-", 1)
+                buf.put(sx + 1.0, sy, "-", 1)
+        elif bright > 0.66 and s["tier"] > 0.28:
+            buf.put(sx, sy, "+", 2)
+        elif bright > 0.40:
+            buf.put(sx, sy, ".", 1)
         else:
-            ch, tone = ",", 0
-        buf.put(sx, sy, ch, tone)
+            buf.put(sx, sy, ",", 0)
 
-    shoot_cycle = eff_t % 4.5
-    if shoot_cycle < 0.75:
-        p = shoot_cycle / 0.75
-        sx = cols * 0.15 + p * cols * 0.7
-        sy = rows * 0.14 + p * rows * 0.38
-        buf.put(sx, sy, "*", 3)
-        buf.put(sx - 1.0, sy - 0.5, "-", 2)
-        buf.put(sx - 2.0, sy - 1.0, ".", 1)
+    shoot_cycle = eff_t % 3.8
+    if shoot_cycle < 0.85:
+        p = shoot_cycle / 0.85
+        sx = cols * 0.12 + p * cols * 0.76
+        sy = rows * 0.12 + p * rows * 0.48
+        buf.put(sx, sy, "@", 3)
+        buf.put(sx - 1.2, sy - 0.6, "*", 3)
+        buf.put(sx - 2.6, sy - 1.3, "=", 2)
+        buf.put(sx - 4.0, sy - 2.0, "-", 1)
+        buf.put(sx - 5.4, sy - 2.7, ".", 0)
 `,
 
   matrix: `
@@ -796,9 +1168,9 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         state["init_rows"] = rows
         state["streams"] = [
             {
-                "offset": rng.next() * (rows + 14),
-                "speed": 6.0 + rng.next() * 14.0,
-                "len": 5 + math.floor(rng.next() * max(6, rows * 0.55)),
+                "offset": rng.next() * (rows + 16),
+                "speed": 7.0 + rng.next() * 15.0,
+                "len": 6 + math.floor(rng.next() * max(7, rows * 0.62)),
                 "glyph_seed": math.floor(rng.next() * 997.0),
             }
             for _ in range(cols)
@@ -818,9 +1190,9 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
             y = math.floor(head_y) - k
             if y < 0 or y >= rows:
                 continue
-            tick = math.floor(eff_t * 8.0 + y * 3 + st["glyph_seed"])
+            tick = math.floor(eff_t * 9.0 + y * 3 + st["glyph_seed"])
             ch = glyph_pool[(tick + x * 7) % pool_len]
-            tone = 3 if k == 0 else (2 if k < st["len"] * 0.32 else (1 if k < st["len"] * 0.7 else 0))
+            tone = 3 if k == 0 else (2 if k < st["len"] * 0.34 else (1 if k < st["len"] * 0.72 else 0))
             buf.put(x, y, ch, tone)
 `,
 
@@ -834,13 +1206,13 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
         state["init"] = True
         state["init_cols"] = cols
         state["init_rows"] = rows
-        count = max(40, math.floor((cols * rows) / 26.0))
+        count = max(56, math.floor((cols * rows) / 20.0))
         state["flakes"] = [
             {
                 "x": rng.next() * cols,
                 "y": rng.next() * rows,
-                "sp": 2.2 + rng.next() * 4.2,
-                "sway": 1.2 + rng.next() * 2.6,
+                "sp": 2.6 + rng.next() * 5.0,
+                "sway": 1.4 + rng.next() * 3.0,
                 "phase": rng.next() * math.pi * 2.0,
                 "size": rng.next(),
             }
@@ -851,14 +1223,14 @@ def render(t: float, dt: float, cols: int, rows: int, state: dict) -> None:
     eff_t = t * state["speed"]
 
     for x in range(cols):
-        mound = 2 if math.sin(x * 0.18 + 1.2) > 0.25 else 1
+        mound = 2 if math.sin(x * 0.16 + 1.0) > 0.1 else 1
         for m in range(mound):
-            buf.put(x, rows - 1 - m, "_" if m == 0 else ".", 1 if m == 0 else 2)
+            buf.put(x, rows - 1 - m, "_" if m == mound - 1 else ".", 2 if m == mound - 1 else 1)
 
     for f in state["flakes"]:
         fy = (f["y"] + eff_t * f["sp"]) % (rows - 1)
-        fx = (f["x"] + eff_t * direction * 1.4 + math.sin(eff_t * 1.5 + f["phase"]) * f["sway"]) % cols
-        ch = "*" if f["size"] > 0.72 else ("+" if f["size"] > 0.4 else ("o" if f["size"] > 0.2 else "."))
+        fx = (f["x"] + eff_t * direction * 1.8 + math.sin(eff_t * 1.6 + f["phase"]) * f["sway"]) % cols
+        ch = "*" if f["size"] > 0.72 else ("+" if f["size"] > 0.42 else ("o" if f["size"] > 0.2 else "."))
         tone = 3 if f["size"] > 0.7 else (2 if f["size"] > 0.35 else 1)
         buf.put(fx, fy, ch, tone)
 `,
@@ -1004,14 +1376,9 @@ def clamp(v: float, lo: float, hi: float) -> float:
     return lo if v < lo else (hi if v > hi else v)
 
 
-MIRROR_MAP = {
-    "<": ">", ">": "<", "/": "\\\\", "\\\\": "/",
-    "(": ")", ")": "(", "[": "]", "]": "[", "{": "}", "}": "{",
-}
-
-
-def mirror_line(line: str) -> str:
-    return "".join(MIRROR_MAP.get(ch, ch) for ch in reversed(line))
+def smoothstep(e0: float, e1: float, x: float) -> float:
+    t = clamp((x - e0) / (e1 - e0), 0.0, 1.0)
+    return t * t * (3.0 - 2.0 * t)
 
 
 def ramp_char(charset: str, value: float) -> str:
@@ -1045,19 +1412,6 @@ class Buffer:
             self.chars[idx] = ch
             self.tones[idx] = tone
             self.rgbs[idx] = rgb
-
-    def draw_sprite(self, lines, cx: float, cy: float, tone: int = 2, flip_x: bool = False, accent=None) -> None:
-        h = len(lines)
-        w = max((len(s) for s in lines), default=0)
-        start_x = math.floor(cx - w / 2.0)
-        start_y = math.floor(cy - h / 2.0)
-        for row_idx, raw in enumerate(lines):
-            line = mirror_line(raw.ljust(w)) if flip_x else raw
-            for col_idx, ch in enumerate(line):
-                if ch == " ":
-                    continue
-                cell_tone = 3 if (accent and ch in accent) else tone
-                self.put(start_x + col_idx, start_y + row_idx, ch, cell_tone)
 
 
 def enable_windows_vt() -> bool:
@@ -1280,7 +1634,7 @@ def main() -> None:
         for idx in range(fixed_frames):
             render(t, frame_dt, cols, rows, state)
             out = format_frame(state["buf"], color_mode, False, False)
-            sys.stdout.write(out + ("\\n" if idx < fixed_frames - 1 else "\\n"))
+            sys.stdout.write(out + "\\n")
             sys.stdout.flush()
             t += frame_dt
         return

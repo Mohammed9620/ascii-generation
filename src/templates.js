@@ -3,107 +3,151 @@ import {
   createPrng,
   posMod,
   clamp,
+  smoothstep,
   clearBuffer,
   putCell,
-  drawSprite,
   rampChar,
 } from './prng.js';
 
-const FISH_FRAMES = [
-  [
-    '        _____      ',
-    '  \\\\  /     \\__    ',
-    '   \\\\/  ___   o\\   ',
-    '   //\\  ~~~    /   ',
-    '  //  \\_____/      ',
-  ],
-  [
-    '        _____      ',
-    '   \\  /     \\__    ',
-    '   =\\/  ___   o\\   ',
-    '   =/\\  ~~~    /   ',
-    '   /  \\_____/      ',
-  ],
-  [
-    '        _____      ',
-    '  /|  /     \\__    ',
-    '  >|\\/  ___   o\\   ',
-    '  >|/\\  ~~~    /   ',
-    '  \\|  \\_____/      ',
-  ],
-  [
-    '        _____      ',
-    '   \\  /     \\__    ',
-    '   =\\/  ___   o\\   ',
-    '   =/\\  ~~~    /   ',
-    '   /  \\_____/      ',
-  ],
-];
+// Shared anatomical profile helpers (mirrored identically in Python generator)
+function koiHalfWidth(s) {
+  if (s < 0.14) return 0.135 * Math.pow(Math.sin((s / 0.14) * (Math.PI * 0.5)), 0.62);
+  if (s < 0.42) return 0.135 + 0.028 * Math.sin(((s - 0.14) / 0.28) * Math.PI);
+  if (s < 0.80) return 0.135 - 0.102 * smoothstep(0.42, 0.80, s);
+  return 0.033 + ((s - 0.80) / 0.20) * 0.145;
+}
 
-const BUTTERFLY_FRAMES = [
-  [
-    '  .---.   .---.  ',
-    ' /  o  \\ /  o  \\ ',
-    '|   *   Y   *   |',
-    ' \\  .  / \\  .  / ',
-    '  `---\'   `---\'  ',
-  ],
-  [
-    '    .--. .--.    ',
-    '   / o  Y  o \\   ',
-    '  |  *  |  *  |  ',
-    '   \\ .  |  . /   ',
-    '    `--\' `--\'    ',
-  ],
-  [
-    '      .   .      ',
-    '     /|\\ /|\\     ',
-    '     || Y ||     ',
-    '     \\| | |/     ',
-    '      \'   \'      ',
-  ],
-  [
-    '    .--. .--.    ',
-    '   / o  Y  o \\   ',
-    '  |  *  |  *  |  ',
-    '   \\ .  |  . /   ',
-    '    `--\' `--\'    ',
-  ],
-];
+function rasterKoi(buf, cx, cy, len, heading, phase, depthTone, charset) {
+  const cosH = Math.cos(heading);
+  const sinH = Math.sin(heading);
+  const reachX = Math.ceil(len * 0.85) + 2;
+  const reachY = Math.ceil(len * ASPECT * 0.85) + 2;
+  const x0 = Math.max(0, Math.floor(cx - reachX));
+  const x1 = Math.min(buf.cols - 1, Math.ceil(cx + reachX));
+  const y0 = Math.max(0, Math.floor(cy - reachY));
+  const y1 = Math.min(buf.rows - 1, Math.ceil(cy + reachY));
 
-const ROCKET_BODY = [
-  '    /\\    ',
-  '   /  \\   ',
-  '  | /\\ |  ',
-  '  |(oo)|  ',
-  '  |    |  ',
-  ' /| || |\\ ',
-  '/_|_||_|_\\',
-];
+  for (let y = y0; y <= y1; y++) {
+    const dy = (y - cy) / ASPECT;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx;
+      const along = dx * cosH + dy * sinH;
+      const lat = -dx * sinH + dy * cosH;
 
-const CAR_BASE = [
-  '      ________       ',
-  '   __/  |  \\  \\__    ',
-  '  |__   |   \\____\\__ ',
-  ' [===|___________|==]',
-  '     (o)       (o)   ',
-];
+      const s = 0.36 - along / len;
+      if (s < -0.02 || s > 1.03) continue;
 
-const WHEEL_CHARS = ['o', '+', 'x', '*'];
+      const bend = Math.sin(phase - s * 5.6) * len * (0.018 + s * s * 0.165);
+      const relLat = (lat - bend) / len;
+      const absLat = Math.abs(relLat);
+      const hw = koiHalfWidth(clamp(s, 0, 1));
+
+      // Forked caudal tail cutout
+      if (s > 0.89 && absLat < (s - 0.89) * 0.62) continue;
+
+      // Swept pectoral fins
+      let onFin = false;
+      if (s > 0.22 && s < 0.46) {
+        const ft = (s - 0.22) / 0.24;
+        const finEdge = hw + Math.sin(ft * Math.PI) * 0.155;
+        if (absLat > hw && absLat < finEdge) onFin = true;
+      }
+
+      if (absLat <= hw) {
+        const cross = absLat / Math.max(0.01, hw);
+        const ridge = 1 - cross * cross;
+        const shimmer = 0.5 + 0.5 * Math.sin(s * 13 - phase * 1.3 + relLat * 10);
+        const isEye = s > 0.08 && s < 0.16 && absLat > hw * 0.42 && absLat < hw * 0.92;
+        if (isEye && depthTone >= 2) {
+          putCell(buf, x, y, '@', 3);
+        } else {
+          const val = clamp(0.28 + ridge * 0.48 + shimmer * 0.24, 0.15, 0.98);
+          const ch = rampChar(charset, val);
+          const tone = depthTone >= 2 ? (ridge > 0.62 || shimmer > 0.84 ? 3 : 2) : (ridge > 0.5 ? 1 : 0);
+          putCell(buf, x, y, ch, tone);
+        }
+      } else if (onFin) {
+        putCell(buf, x, y, depthTone >= 2 ? '~' : ':', Math.max(0, depthTone - 1));
+      } else if (absLat <= hw + 0.032 && depthTone >= 2) {
+        putCell(buf, x, y, '.', 1);
+      }
+    }
+  }
+}
+
+function rasterButterfly(buf, cx, cy, span, heading, flapPhase, depthTone, charset) {
+  const cosH = Math.cos(heading);
+  const sinH = Math.sin(heading);
+  const flapOpen = 0.24 + 0.76 * Math.abs(Math.sin(flapPhase));
+  const reachX = Math.ceil(span * 0.8) + 2;
+  const reachY = Math.ceil(span * ASPECT * 0.8) + 2;
+  const x0 = Math.max(0, Math.floor(cx - reachX));
+  const x1 = Math.min(buf.cols - 1, Math.ceil(cx + reachX));
+  const y0 = Math.max(0, Math.floor(cy - reachY));
+  const y1 = Math.min(buf.rows - 1, Math.ceil(cy + reachY));
+
+  for (let y = y0; y <= y1; y++) {
+    const dy = (y - cy) / ASPECT;
+    for (let x = x0; x <= x1; x++) {
+      const dx = x - cx;
+      const u = (dx * cosH + dy * sinH) / span;
+      const v = (-dx * sinH + dy * cosH) / span;
+      const vAbs = Math.abs(v);
+
+      // Thorax & antennae
+      if (vAbs < 0.055 && u > -0.36 && u < 0.32) {
+        putCell(buf, x, y, u > 0.22 ? 'o' : '|', depthTone >= 2 ? 3 : 1);
+        continue;
+      }
+
+      const uv = vAbs / flapOpen;
+      // Forewing polar lobe
+      const fu = u - 0.14;
+      const fv = uv - 0.04;
+      const fr = Math.hypot(fu * 1.15, fv * 0.86);
+      const fAng = Math.atan2(fu, fv + 0.001);
+      const fLim = 0.54 + 0.14 * Math.cos(fAng * 2.1 - 0.45) - 0.08 * Math.sin(fAng * 3.0);
+      let hit = false;
+      let margin = 1;
+      if (fv >= 0 && fu > -0.22 && fr < fLim) {
+        hit = true;
+        margin = fr / fLim;
+      } else {
+        // Hindwing polar lobe
+        const hu = u + 0.28;
+        const hv = uv - 0.03;
+        const hr = Math.hypot(hu * 1.1, hv * 1.02);
+        const hAng = Math.atan2(hu, hv + 0.001);
+        const hLim = 0.42 + 0.10 * Math.cos(hAng * 2.0 + 0.5);
+        if (hv >= 0 && hu < 0.22 && hr < hLim) {
+          hit = true;
+          margin = hr / hLim;
+        }
+      }
+      if (!hit) continue;
+
+      const shimmer = 0.5 + 0.5 * Math.sin(uv * 11 + u * 8 - flapPhase * 1.4);
+      const isSpot = margin > 0.72 && Math.sin(u * 24 + uv * 18) > 0.55;
+      const shade = isSpot ? 0.96 : margin > 0.82 ? 0.78 : clamp(0.32 + shimmer * 0.52, 0.18, 0.92);
+      const ch = isSpot ? '*' : rampChar(charset, shade);
+      const tone = depthTone >= 2 ? (isSpot || shimmer > 0.74 ? 3 : margin > 0.82 ? 1 : 2) : (shimmer > 0.5 ? 1 : 0);
+      putCell(buf, x, y, ch, tone);
+    }
+  }
+}
 
 export const TEMPLATES = [
   {
     id: 'fish',
     name: 'Fish',
     category: 'template',
-    type: 'sprite',
+    type: 'entity',
     aliases: ['fish', 'fishes', 'goldfish', 'koi', 'swim', 'سمك', 'سمكة', 'سمكه'],
     supportsDirection: true,
-    interactionHint: 'Move pointer to guide fish · click/tap for bubble burst',
+    interactionHint: 'Move pointer to steer koi · click/tap for ripple & bubble burst',
     defaults: { speed: 1.0, size: 'medium', color: 'neon', charset: 'classic', direction: 'right', seed: 1337 },
-    frames: FISH_FRAMES,
-    motion: 'Horizontal swim path with sinusoidal bobbing, 4-frame sweeping tail fin, and rising bubbles.',
-    interaction: 'Pointer guides swimming depth/speed; click/tap spawns extra rising bubbles.',
+    motion: 'Scene-filling articulated koi with travelling spinal tail wave, depth companions, curved heading steering, and rising bubbles.',
+    interaction: 'Pointer smoothly steers the hero koi (fast swipe darts); click/tap spawns ripple & bubble burst.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -113,83 +157,115 @@ export const TEMPLATES = [
         state.init = true;
         state.initCols = cols;
         state.initRows = rows;
-        state.bubbles = Array.from({ length: 10 }, () => ({
+        state.bubbles = Array.from({ length: 16 }, () => ({
           x: rng.next() * cols,
           y: rng.next() * rows,
-          vy: 2.2 + rng.next() * 3.0,
+          vy: 2.6 + rng.next() * 3.8,
           wobble: rng.next() * Math.PI * 2,
-          big: rng.next() > 0.55,
+          big: rng.next() > 0.52,
         }));
+        state.companions = [
+          { xOff: rng.next() * cols, yBase: 0.24, amp: 0.08, sp: 0.68, scale: 0.52, ph: rng.next() * 6.28 },
+          { xOff: rng.next() * cols, yBase: 0.78, amp: 0.09, sp: 0.56, scale: 0.46, ph: rng.next() * 6.28 },
+        ];
         state.extraBubbles = [];
-        state.fishY = rows * 0.5;
+        state.fishY = rows * 0.50;
       }
 
       const dir = state.direction === 'left' ? -1 : 1;
       const effT = t * state.speed;
+      const ptr = state.ptr;
 
-      // Ambient water current bands
+      // Subtle animated water currents
       for (let r = 2; r < rows - 1; r += 5) {
         for (let c = 0; c < cols; c++) {
-          const wave = Math.sin(c * 0.19 - effT * 1.6 * dir + r * 0.9);
-          if (wave > 0.86) {
-            putCell(buf, c, r, wave > 0.94 ? '~' : '-', 0);
-          }
+          const w = Math.sin(c * 0.18 - effT * 1.8 * dir + r * 0.85);
+          if (w > 0.88) putCell(buf, c, r, w > 0.95 ? '~' : '-', 0);
         }
       }
 
-      const span = cols + 22;
-      const baseX = posMod(effT * 11 * dir + cols * 0.45, span) - 11;
-      const ptr = state.ptr;
-      let targetY = rows * 0.5 + Math.sin(effT * 2.1) * (rows * 0.16);
-      if (ptr && ptr.active) {
-        const py = ptr.y * rows;
-        targetY = targetY * 0.55 + py * 0.45;
+      // Background depth companion koi (painter's order: far first)
+      const heroLen = Math.max(18, cols * 0.46);
+      for (let i = 0; i < state.companions.length; i++) {
+        const cm = state.companions[i];
+        const cLen = heroLen * cm.scale;
+        const cSpan = cols + cLen * 1.1;
+        const cx = posMod(cm.xOff + effT * 11.5 * cm.sp * dir, cSpan) - cLen * 0.55;
+        const cy = rows * cm.yBase + Math.sin(effT * 1.05 + cm.ph) * (rows * cm.amp);
+        const dyDt = Math.cos(effT * 1.05 + cm.ph) * (rows * cm.amp) * 1.05;
+        const cHead = Math.atan2(dyDt, 11.5 * cm.sp * dir);
+        rasterKoi(buf, cx, cy, cLen, cHead, effT * 5.2 + cm.ph, 1, state.charset);
       }
-      state.fishY = state.fishY + (targetY - state.fishY) * Math.min(1, dt * 6 + (t === 0 ? 1 : 0));
 
-      const frameIdx = Math.floor(effT * 7) % FISH_FRAMES.length;
-      const mouthX = baseX + (dir === 1 ? 9 : -9);
+      // Staggered companion hero koi half a wrap cycle away so scene is always vibrantly populated
+      const span = cols + heroLen * 1.1;
+      const vx = 15.5 * dir;
+      const hx2 = posMod(effT * vx + cols * 0.52 + span * 0.5, span) - heroLen * 0.55;
+      const hy2 = rows * 0.58 + Math.sin(effT * 1.15 + 2.4) * (rows * 0.14);
+      const vy2 = Math.cos(effT * 1.15 + 2.4) * (rows * 0.14) * 1.15;
+      rasterKoi(buf, hx2, hy2, heroLen * 0.82, Math.atan2(vy2, vx), effT * 6.4 + 2.1, 2, state.charset);
+
+      // Lead hero koi cruising boldly with sleek horizontal pitch (<= ~18 deg)
+      const hx = posMod(effT * vx + cols * 0.52, span) - heroLen * 0.55;
+      let targetY = rows * 0.48 + Math.sin(effT * 1.15) * (rows * 0.14);
+      if (ptr && ptr.active) {
+        targetY = targetY * 0.45 + clamp(ptr.y * rows, 4, rows - 4) * 0.55;
+      }
+      const prevY = state.fishY;
+      state.fishY = prevY + (targetY - prevY) * Math.min(1, dt * 6 + (t === 0 ? 1 : 0));
+
+      const vyWorld = Math.cos(effT * 1.15) * (rows * 0.14) * 1.15;
+      const heading = Math.atan2(vyWorld, vx);
+
+      const mouthX = hx + Math.cos(heading) * heroLen * 0.38;
+      const mouthY = state.fishY + Math.sin(heading) * heroLen * 0.38 * ASPECT;
 
       if (ptr && ptr.burst > 0) {
-        for (let k = 0; k < 4; k++) {
+        for (let k = 0; k < 6; k++) {
           state.extraBubbles.push({
-            x: mouthX + (k - 1.5) * 1.4,
-            y: state.fishY - 0.5 + (k % 2),
+            x: mouthX + (k - 2.5) * 1.6,
+            y: mouthY + (k % 2) - 0.5,
             vy: 4.5 + k * 0.9,
-            wobble: k * 1.1,
-            life: 2.8,
+            wobble: k * 1.2,
+            life: 2.6,
           });
         }
         ptr.burst = 0;
       }
 
-      // Deterministic bubbles rising from mouth / water column
+      // Deterministic rising bubbles
       for (let i = 0; i < state.bubbles.length; i++) {
         const b = state.bubbles[i];
         const by = posMod(b.y - effT * b.vy, rows);
-        const bx = posMod(b.x + Math.sin(effT * 2.2 + b.wobble) * 1.3, cols);
-        const ch = b.big ? (by < rows * 0.35 ? 'O' : 'o') : '.';
-        putCell(buf, bx, by, ch, b.big ? 3 : 1);
+        const bx = posMod(b.x + Math.sin(effT * 2.2 + b.wobble) * 1.4, cols);
+        putCell(buf, bx, by, b.big ? (by < rows * 0.4 ? 'O' : 'o') : '.', b.big ? 3 : 1);
       }
 
-      // Extra click-burst bubbles (web interaction)
+      // Trailing wake dots behind hero tail
+      for (let w = 1; w <= 5; w++) {
+        const wx = hx - Math.cos(heading) * (heroLen * 0.55 + w * 2.6);
+        const wy = state.fishY - Math.sin(heading) * (heroLen * 0.55 + w * 2.6) * ASPECT + Math.sin(effT * 6 - w) * 0.7;
+        putCell(buf, wx, wy, w <= 2 ? 'o' : '.', w <= 2 ? 2 : 0);
+      }
+
+      // Mouth bubble synced deterministically
+      const mp = posMod(effT * 2.2, 1);
+      putCell(buf, mouthX + dir * 1.5, mouthY - 1 - mp * 6, mp < 0.45 ? 'o' : 'O', 3);
+
+      rasterKoi(buf, hx, state.fishY, heroLen, heading, effT * 6.8, 2, state.charset);
+
+      // Extra click-burst bubbles
       for (let i = state.extraBubbles.length - 1; i >= 0; i--) {
         const b = state.extraBubbles[i];
         b.y -= b.vy * dt;
-        b.x += Math.sin(effT * 4 + b.wobble) * dt * 2.2;
+        b.x += Math.sin(effT * 4.5 + b.wobble) * dt * 2.4;
         b.life -= dt;
         if (b.life <= 0 || b.y < 0) {
           state.extraBubbles.splice(i, 1);
           continue;
         }
-        putCell(buf, b.x, b.y, b.life > 1.5 ? 'O' : 'o', 3);
+        putCell(buf, b.x, b.y, b.life > 1.4 ? 'O' : 'o', 3);
       }
-
-      // Mouth trail bubble synced deterministically
-      const trailPhase = posMod(effT * 1.8, 1);
-      putCell(buf, mouthX + dir * 1.5, state.fishY - 1 - trailPhase * 5, trailPhase < 0.5 ? 'o' : 'O', 3);
-
-      drawSprite(buf, FISH_FRAMES[frameIdx], baseX, state.fishY, 2, dir === -1, 'o');
     },
   },
 
@@ -197,13 +273,13 @@ export const TEMPLATES = [
     id: 'candle',
     name: 'Candle',
     category: 'template',
-    type: 'procedural',
+    type: 'entity',
     aliases: ['candle', 'candles', 'wax', 'flame', 'wick', 'شمعة', 'شمعه', 'شمع'],
     supportsDirection: false,
-    interactionHint: 'Move pointer for wind · click/tap to extinguish or relight',
+    interactionHint: 'Move pointer for wind gust · click/tap to extinguish or relight',
     defaults: { speed: 1.0, size: 'medium', color: 'amber', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Layered flickering flame, gradual wax melting cycle, extinguish smoke wisps, and seamless relight.',
-    interaction: 'Horizontal pointer movement bends flame like wind; click/tap toggles extinguished/lit state.',
+    motion: 'Scene-filling volumetric burning candle: turbulent flame halo, dripping melting wax pillar, extinguish smoke plume, and ignition relight loop.',
+    interaction: 'Pointer bends flame and smoke like wind; click/tap toggles extinguish/relight.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -213,7 +289,7 @@ export const TEMPLATES = [
         state.init = true;
         state.initCols = cols;
         state.initRows = rows;
-        state.flickerSeeds = Array.from({ length: 12 }, () => rng.next() * Math.PI * 2);
+        state.seeds = Array.from({ length: 16 }, () => rng.next() * Math.PI * 2);
         state.manualOut = false;
         state.wind = 0;
       }
@@ -223,106 +299,160 @@ export const TEMPLATES = [
         state.manualOut = !state.manualOut;
         ptr.burst = 0;
       }
-      const targetWind = ptr && ptr.active ? clamp((ptr.x - 0.5) * 4.2 + ptr.vx * 1.6, -3.2, 3.2) : 0;
+      const targetWind = ptr && ptr.active ? clamp((ptr.x - 0.5) * 6.5 + ptr.vx * 2.5, -4.5, 4.5) : 0;
       state.wind = state.wind + (targetWind - state.wind) * Math.min(1, dt * 8 + (t === 0 ? 1 : 0));
 
       const effT = t * state.speed;
-      const cycle = posMod(effT, 18.0);
+      // 14s lifecycle: 0..9.2 burn & melt | 9.2..11.8 extinguish & curling smoke | 11.8..14.0 relight & restore
+      const cycle = posMod(effT, 14.0);
+      const autoOut = cycle >= 9.2 && cycle < 11.8;
+      const isLit = !state.manualOut && !autoOut;
+      const igniteScale = cycle >= 11.8 ? smoothstep(11.8, 12.7, cycle) : cycle > 8.6 && cycle < 9.2 ? 1 - smoothstep(8.6, 9.2, cycle) * 0.75 : 1.0;
+      const meltProgress =
+        cycle < 9.2
+          ? cycle / 9.2
+          : cycle < 11.8
+            ? 1.0
+            : 1.0 - smoothstep(11.8, 14.0, cycle);
+
       const cx = Math.floor(cols * 0.5);
       const baseY = rows - 2;
 
-      // Melt down from 0..14.5s, extinguish & smoke 14.5..17.0s, relight 17.0..18.0s
-      const autoOut = cycle >= 14.5 && cycle < 17.0;
-      const isLit = !state.manualOut && !autoOut;
-      const meltProgress = cycle < 14.5 ? cycle / 14.5 : cycle < 17.0 ? 1.0 : 1.0 - (cycle - 17.0);
-
-      const maxWaxH = Math.max(4, Math.floor(rows * 0.44));
-      const minWaxH = Math.max(2, Math.floor(rows * 0.16));
-      const waxH = Math.max(2, Math.floor(maxWaxH - meltProgress * (maxWaxH - minWaxH) + 0.5));
-      const waxW = Math.max(6, Math.min(10, Math.floor(cols * 0.14)));
-      const halfW = Math.floor(waxW / 2);
+      const maxWaxH = Math.max(6, Math.floor(rows * 0.48));
+      const minWaxH = Math.max(3, Math.floor(rows * 0.16));
+      const waxH = Math.max(3, Math.floor(maxWaxH - meltProgress * (maxWaxH - minWaxH) + 0.5));
+      const halfW = Math.max(5, Math.min(9, Math.floor(cols * 0.11)));
       const waxTop = baseY - waxH;
+      const wickY = waxTop - 1;
 
-      // Candle holder plate
-      for (let dx = -halfW - 3; dx <= halfW + 3; dx++) {
-        putCell(buf, cx + dx, baseY, Math.abs(dx) === halfW + 3 ? '\'' : '=', 0);
-      }
-
-      // Candle wax body + slow wax drips
-      for (let y = waxTop; y < baseY; y++) {
-        const isTop = y === waxTop;
-        for (let dx = -halfW; dx <= halfW; dx++) {
-          let ch = ' ';
-          let tone = 1;
-          if (dx === -halfW || dx === halfW) {
-            ch = '|';
-            tone = 1;
-          } else if (isTop) {
-            ch = '_';
-            tone = 2;
-          } else if (dx === -halfW + 1 && y - waxTop <= 1 + Math.floor(meltProgress * 3)) {
-            ch = ':';
-            tone = 2;
-          } else if (dx === halfW - 1 && y - waxTop <= Math.floor(meltProgress * 2.5)) {
-            ch = '.';
-            tone = 2;
-          } else {
-            ch = y === waxTop + 1 ? '~' : ' ';
-            tone = 0;
+      // Ambient radial warm illumination halo around flame
+      if (isLit) {
+        const flameMidY = wickY - Math.floor(rows * 0.19);
+        const haloR = Math.max(9, Math.floor(rows * 0.52 * igniteScale));
+        for (let y = 0; y < baseY; y++) {
+          for (let x = 0; x < cols; x++) {
+            const d = Math.hypot((x - cx) * ASPECT, y - flameMidY);
+            if (d > 2.5 && d < haloR) {
+              const glow = (1 - d / haloR) * (0.7 + 0.3 * Math.sin(effT * 8.5 + d * 0.6));
+              if (glow > 0.24 && (x + y + Math.floor(effT * 6)) % 3 === 0) {
+                putCell(buf, x, y, glow > 0.52 ? ':' : '.', 0);
+              }
+            }
           }
-          if (ch !== ' ') putCell(buf, cx + dx, y, ch, tone);
         }
       }
 
-      // Wick
-      const wickY = waxTop - 1;
-      putCell(buf, cx, wickY, '|', isLit ? 2 : 0);
+      // Reflective saucer plate & pool beneath candle
+      const plateHalf = halfW + 6;
+      for (let dx = -plateHalf; dx <= plateHalf; dx++) {
+        const edge = Math.abs(dx) >= plateHalf - 1;
+        putCell(buf, cx + dx, baseY, edge ? (dx < 0 ? '\\' : '/') : '=', Math.abs(dx) <= halfW + 1 && isLit ? 2 : 1);
+        if (Math.abs(dx) <= plateHalf - 2) {
+          putCell(buf, cx + dx, baseY + 1, '-', 0);
+        }
+      }
+
+      // Wide sculpted 3D-shaded wax pillar + sliding molten drips
+      for (let y = waxTop; y < baseY; y++) {
+        const rowFromTop = y - waxTop;
+        for (let dx = -halfW; dx <= halfW; dx++) {
+          const normX = dx / halfW;
+          const isEdge = Math.abs(dx) === halfW;
+          let ch = ' ';
+          let tone = 1;
+          if (y === waxTop) {
+            ch = isEdge ? '.' : Math.abs(dx) < halfW - 1 ? '_' : '-';
+            tone = isLit ? 3 : 1;
+          } else if (isEdge) {
+            ch = '|';
+            tone = 1;
+          } else {
+            // Molten wax drips flowing downward over melt cycle
+            const dripL = Math.floor(1 + (meltProgress * 0.75 + posMod(effT * 0.25, 0.35)) * waxH);
+            const dripR = Math.floor(1 + (meltProgress * 0.60 + posMod(effT * 0.18 + 0.2, 0.3)) * waxH);
+            if ((dx === -halfW + 1 || dx === -halfW + 2) && rowFromTop <= dripL) {
+              ch = rowFromTop === dripL ? 'o' : ':';
+              tone = 2;
+            } else if ((dx === halfW - 1 || dx === halfW - 2) && rowFromTop <= dripR) {
+              ch = rowFromTop === dripR ? 'o' : ':';
+              tone = 2;
+            } else {
+              // Cylindrical shading brighter near top pool and lit center
+              const topGlow = isLit ? Math.max(0, 1 - rowFromTop / Math.max(3, waxH * 0.55)) * 0.45 : 0;
+              const cyl = (1 - normX * normX) * 0.55 + topGlow;
+              ch = rampChar(state.charset, clamp(cyl, 0.14, 0.85));
+              tone = cyl > 0.68 && isLit ? 2 : cyl > 0.35 ? 1 : 0;
+            }
+          }
+          putCell(buf, cx + dx, y, ch, tone);
+        }
+      }
+
+      // Wick (glowing ember when just extinguished)
+      putCell(buf, cx, wickY, isLit ? '|' : '*', isLit ? 3 : 2);
 
       if (isLit) {
-        const flameH = Math.max(4, Math.min(7, Math.floor(rows * 0.28)));
-        const fSway =
-          Math.sin(effT * 7.5 + state.flickerSeeds[0]) * 0.55 +
-          Math.sin(effT * 13.2 + state.flickerSeeds[1]) * 0.28 +
+        // Large volumetric turbulent flame (up to ~46% of canvas height!)
+        const flameH = Math.max(6, Math.floor(rows * 0.44 * igniteScale));
+        const maxFlameW = Math.max(3.2, Math.min(6.2, cols * 0.075)) * igniteScale;
+        const swayBase =
+          Math.sin(effT * 6.8 + state.seeds[0]) * 1.15 +
+          Math.sin(effT * 12.4 + state.seeds[1]) * 0.52 +
           state.wind;
 
         for (let fy = 0; fy < flameH; fy++) {
-          const normH = fy / (flameH - 1);
-          const halfSpan = Math.max(0, Math.floor((1 - Math.abs(normH - 0.35) * 1.45) * 2.6 + 0.5));
-          const offsetX = fSway * normH * normH;
+          const nh = fy / Math.max(1, flameH - 1); // 0 base -> 1 tip
+          const teardrop = Math.sin(Math.pow(nh, 0.62) * Math.PI);
+          const halfSpan = maxFlameW * teardrop * (0.9 + 0.14 * Math.sin(effT * 14 - fy * 0.9));
+          const bend = swayBase * nh * nh + Math.sin(effT * 10.5 - fy * 0.85 + state.seeds[2]) * 0.65 * nh;
           const py = wickY - 1 - fy;
 
-          for (let dx = -halfSpan; dx <= halfSpan; dx++) {
-            const px = Math.floor(cx + offsetX + dx + 0.5);
-            let ch = '*';
-            let tone = 2;
-            if (fy === flameH - 1) {
-              ch = normH > 0.85 ? '^' : '.';
+          const spanInt = Math.ceil(halfSpan) + 1;
+          for (let dx = -spanInt; dx <= spanInt; dx++) {
+            const distX = Math.abs(dx) / Math.max(0.5, halfSpan);
+            if (distX > 1.05) continue;
+            const px = Math.floor(cx + bend + dx + 0.5);
+            const turb = Math.sin(px * 0.7 - effT * 13 + fy * 0.9) * 0.15;
+            const heat = clamp((1 - distX * distX) * (1 - nh * 0.42) + turb, 0.08, 1.0);
+            let ch;
+            let tone;
+            if (nh > 0.86) {
+              ch = heat > 0.45 ? '^' : '.';
               tone = 1;
-            } else if (Math.abs(dx) === 0 && fy <= 2) {
-              ch = fy === 0 ? '@' : '#';
+            } else if (heat > 0.74 && nh < 0.58) {
+              ch = heat > 0.86 ? '@' : '#';
               tone = 3;
-            } else if (Math.abs(dx) <= 1 && fy <= 3) {
-              ch = rampChar(state.charset, 0.72 - fy * 0.08);
+            } else if (heat > 0.46) {
+              ch = rampChar(state.charset, heat);
               tone = 2;
             } else {
-              ch = Math.sin(effT * 11 + fy + dx) > 0 ? '+' : ':';
+              ch = heat > 0.28 ? '+' : ':';
               tone = 1;
             }
             putCell(buf, px, py, ch, tone);
           }
         }
 
-        // Subtle warm halo sparkles
-        const sparkY = wickY - flameH - 1 - Math.floor(posMod(effT * 3.2, 3));
-        const sparkX = cx + Math.floor(fSway * 1.4 + Math.sin(effT * 6) + 0.5);
-        putCell(buf, sparkX, sparkY, '.', 1);
+        // Rising incandescent sparks above flame tip
+        for (let sp = 0; sp < 4; sp++) {
+          const life = posMod(effT * (1.5 + sp * 0.35) + state.seeds[sp + 3], 1.0);
+          const sy = wickY - flameH - life * Math.max(4, rows * 0.22);
+          const sx = cx + swayBase * (1 + life * 0.7) + Math.sin(effT * 5 + sp * 2) * (1.2 + life * 2.4);
+          putCell(buf, sx, sy, life < 0.45 ? '*' : '.', life < 0.4 ? 3 : 1);
+        }
       } else {
-        // Rising curling smoke wisps when extinguished
-        for (let s = 1; s <= 6; s++) {
-          const sy = wickY - s - Math.floor(posMod(effT * 2.6, 1.5));
-          const sx = cx + Math.floor(Math.sin(effT * 3.5 + s * 0.8) * (0.8 + s * 0.35) + state.wind * s * 0.25 + 0.5);
-          const ch = s < 3 ? '~' : s < 5 ? 's' : '.';
-          putCell(buf, sx, sy, ch, 0);
+        // Thick curling volumetric smoke ribbon drifting upward & dissipating
+        const smokeH = Math.max(8, wickY);
+        for (let s = 1; s < smokeH; s++) {
+          const ns = s / smokeH;
+          const drift = Math.sin(effT * 2.8 - s * 0.42) * (1.0 + ns * 4.5) + state.wind * ns * 3.5;
+          const spread = Math.floor(ns * 2.4);
+          for (let dx = -spread; dx <= spread; dx++) {
+            const density = (1 - ns * 0.82) * (1 - Math.abs(dx) / (spread + 1.4));
+            if (density < 0.14) continue;
+            const ch = density > 0.65 ? '@' : density > 0.45 ? 'S' : density > 0.30 ? '~' : density > 0.20 ? ':' : '.';
+            putCell(buf, cx + drift + dx, wickY - s, ch, density > 0.5 ? 1 : 0);
+          }
         }
       }
     },
@@ -332,14 +462,13 @@ export const TEMPLATES = [
     id: 'butterfly',
     name: 'Butterfly',
     category: 'template',
-    type: 'sprite',
+    type: 'entity',
     aliases: ['butterfly', 'butterflies', 'moth', 'wings', 'فراشة', 'فراشه'],
     supportsDirection: false,
-    interactionHint: 'Move pointer to guide flight · click/tap for sparkle burst',
+    interactionHint: 'Move pointer to guide flight · click/tap for rapid flutter burst',
     defaults: { speed: 1.0, size: 'medium', color: 'rose', charset: 'classic', direction: 'right', seed: 1337 },
-    frames: BUTTERFLY_FRAMES,
-    motion: '4-frame flapping wings along a smooth figure-8 Lissajous flight path with trailing sparkles.',
-    interaction: 'Drifts gracefully toward pointer; click/tap startles into rapid flap + dust sparkles.',
+    motion: 'Large polar-lobe flapping butterfly + companion curving along a figure-8 flight path with real wing foreshortening and shimmering dust wake.',
+    interaction: 'Banks smoothly toward pointer; click/tap startles into fast wingbeat & sparkle trail.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -352,10 +481,10 @@ export const TEMPLATES = [
         state.bx = cols * 0.5;
         state.by = rows * 0.5;
         state.startle = 0;
-        state.dust = Array.from({ length: 12 }, (_, i) => ({
-          phase: i * 0.42 + rng.next() * 0.5,
-          ox: (rng.next() - 0.5) * 6,
-          oy: (rng.next() - 0.5) * 3,
+        state.dust = Array.from({ length: 18 }, (_, i) => ({
+          lag: 0.08 + i * 0.11,
+          ox: (rng.next() - 0.5) * 4.5,
+          oy: (rng.next() - 0.5) * 2.5,
         }));
       }
 
@@ -364,33 +493,46 @@ export const TEMPLATES = [
         state.startle = 1.0;
         ptr.burst = 0;
       }
-      state.startle = Math.max(0, state.startle - dt * 1.4);
+      state.startle = Math.max(0, state.startle - dt * 1.2);
 
       const effT = t * state.speed;
-      let tx = cols * 0.5 + Math.sin(effT * 1.15) * (cols * 0.28);
-      let ty = rows * 0.5 + Math.sin(effT * 2.3) * (rows * 0.22);
+      // Distant companion butterfly
+      const compSpan = Math.max(10, cols * 0.19);
+      const cx2 = cols * 0.5 + Math.cos(effT * 0.85 + 1.8) * (cols * 0.34);
+      const cy2 = rows * 0.5 + Math.sin(effT * 1.7 + 1.8) * (rows * 0.28);
+      const dx2 = -Math.sin(effT * 0.85 + 1.8) * (cols * 0.34) * 0.85;
+      const dy2 = Math.cos(effT * 1.7 + 1.8) * (rows * 0.28) * 1.7 / ASPECT;
+      rasterButterfly(buf, cx2, cy2, compSpan, Math.atan2(dy2, dx2), effT * 7.5 + 1.2, 1, state.charset);
 
+      // Hero butterfly figure-8 flight path with velocity-aligned heading
+      let tx = cols * 0.5 + Math.sin(effT * 1.05) * (cols * 0.29);
+      let ty = rows * 0.5 + Math.sin(effT * 2.10) * (rows * 0.22);
       if (ptr && ptr.active) {
         tx = tx * 0.35 + ptr.x * cols * 0.65;
         ty = ty * 0.35 + ptr.y * rows * 0.65;
       }
+      const prevX = state.bx;
+      const prevY = state.by;
+      const follow = t === 0 ? 1 : Math.min(1, dt * 5.0);
+      state.bx += (tx - prevX) * follow;
+      state.by += (ty - prevY) * follow;
 
-      const follow = t === 0 ? 1 : Math.min(1, dt * 4.5);
-      state.bx += (tx - state.bx) * follow;
-      state.by += (ty - state.by) * follow;
+      const vx = Math.cos(effT * 1.05) * (cols * 0.29) * 1.05;
+      const vy = Math.cos(effT * 2.10) * (rows * 0.22) * 2.10 / ASPECT;
+      const heading = Math.atan2(vy, vx);
 
-      // Trailing sparkles behind flight curve
+      // Shimmering dust wake trailing behind flight curve
       for (let i = 0; i < state.dust.length; i++) {
         const d = state.dust[i];
-        const age = effT - d.phase * 0.32;
-        const dx = cols * 0.5 + Math.sin(age * 1.15) * (cols * 0.28) + d.ox;
-        const dy = rows * 0.5 + Math.sin(age * 2.3) * (rows * 0.22) + d.oy + Math.sin(effT * 2 + i) * 0.6;
-        putCell(buf, dx, dy, i % 3 === 0 ? '*' : '.', i % 2 === 0 ? 1 : 0);
+        const pastT = effT - d.lag;
+        const px = cols * 0.5 + Math.sin(pastT * 1.05) * (cols * 0.29) + d.ox;
+        const py = rows * 0.5 + Math.sin(pastT * 2.10) * (rows * 0.22) + d.oy + Math.sin(effT * 3 + i) * 0.5;
+        putCell(buf, px, py, i < 5 ? '*' : i < 11 ? '+' : '.', i < 6 ? 3 : i < 12 ? 1 : 0);
       }
 
-      const flapRate = 9 + state.startle * 11;
-      const frameIdx = Math.floor(effT * flapRate) % BUTTERFLY_FRAMES.length;
-      drawSprite(buf, BUTTERFLY_FRAMES[frameIdx], state.bx, state.by, 2, false, 'o*Y');
+      const heroSpan = Math.max(16, cols * 0.36);
+      const flapPhase = effT * (8.2 + state.startle * 10);
+      rasterButterfly(buf, state.bx, state.by, heroSpan, heading, flapPhase, 2, state.charset);
     },
   },
 
@@ -398,13 +540,13 @@ export const TEMPLATES = [
     id: 'eye',
     name: 'Eye',
     category: 'template',
-    type: 'procedural',
+    type: 'entity',
     aliases: ['eye', 'eyes', 'iris', 'pupil', 'blink', 'عين', 'عيون'],
     supportsDirection: false,
-    interactionHint: 'Move pointer to track gaze · click/tap to blink',
+    interactionHint: 'Move pointer to guide gaze · click/tap to blink',
     defaults: { speed: 1.0, size: 'medium', color: 'neon', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Procedural almond eyelids with periodic natural blinking and smooth iris/pupil gaze tracking.',
-    interaction: 'Pupil tracks pointer/touch in real time; click/tap triggers an immediate blink.',
+    motion: 'Full-scene anatomical eye with sweeping eyelids, curved lashes, radial-fiber iris, dynamic pupil dilation, blinking, and smooth gaze saccades.',
+    interaction: 'Iris tracks pointer with spring inertia; click/tap triggers immediate blink.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -430,47 +572,66 @@ export const TEMPLATES = [
       const effT = t * state.speed;
       const blinkCycle = posMod(effT, 3.6);
       let openness = 1.0;
-      if (blinkCycle > 3.25) {
-        const bp = (blinkCycle - 3.25) / 0.35;
-        openness = Math.abs(Math.cos(bp * Math.PI));
+      if (blinkCycle > 3.22) {
+        openness = Math.abs(Math.cos(((blinkCycle - 3.22) / 0.38) * Math.PI));
       }
       if (state.manualBlink > 0) {
         openness = Math.min(openness, Math.abs(state.manualBlink * 2 - 1));
       }
 
-      // Autonomous scanning gaze when pointer inactive (great for Python parity!)
-      let targetGx = Math.sin(effT * 0.9) * 0.45;
-      let targetGy = Math.sin(effT * 0.55) * 0.25;
+      // Autonomous smooth scanning gaze saccades
+      let targetGx = Math.sin(effT * 0.95) * 0.58 + Math.sin(effT * 2.1) * 0.16;
+      let targetGy = Math.sin(effT * 0.62) * 0.30;
       if (ptr && ptr.active) {
-        targetGx = clamp((ptr.x - 0.5) * 1.8, -0.75, 0.75);
-        targetGy = clamp((ptr.y - 0.5) * 1.4, -0.5, 0.5);
+        targetGx = clamp((ptr.x - 0.5) * 1.9, -0.82, 0.82);
+        targetGy = clamp((ptr.y - 0.5) * 1.5, -0.58, 0.58);
       }
-      const lerpK = t === 0 ? 1 : Math.min(1, dt * 10);
+      const lerpK = t === 0 ? 1 : Math.min(1, dt * 9);
       state.gazeX += (targetGx - state.gazeX) * lerpK;
       state.gazeY += (targetGy - state.gazeY) * lerpK;
 
       const cx = cols * 0.5;
-      const cy = rows * 0.5;
-      const rx = Math.max(10, cols * 0.34);
-      const ry = Math.max(4, rows * 0.36) * Math.max(0.08, openness);
-      const irisR = Math.max(3, Math.min(rx * ASPECT * 0.52, rows * 0.26));
-      const pupilR = irisR * 0.44;
-      const irisCx = cx + state.gazeX * (rx * 0.32);
-      const irisCy = cy + state.gazeY * (rows * 0.16);
+      const cy = rows * 0.52;
+      const rx = Math.max(14, cols * 0.43);
+      const ry = Math.max(5, rows * 0.40) * Math.max(0.06, openness);
+      const irisR = Math.max(4.5, Math.min(rx * ASPECT * 0.54, rows * 0.34));
+      const pupilR = irisR * (0.42 + 0.06 * Math.sin(effT * 1.8));
+      const irisCx = cx + state.gazeX * (rx * 0.34);
+      const irisCy = cy + state.gazeY * (rows * 0.18);
 
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
           const nx = (x - cx) / rx;
-          if (Math.abs(nx) > 1.04) continue;
+          if (Math.abs(nx) > 1.05) continue;
 
-          // Almond eyelid boundary
-          const lidH = Math.max(0, 1 - nx * nx) * ry;
+          const arch = Math.max(0, 1 - nx * nx);
+          const lidH = arch * ry;
           const dy = y - cy;
           const absDy = Math.abs(dy);
 
-          if (Math.abs(absDy - lidH) < 0.72) {
-            const ch = openness < 0.2 ? '-' : dy < 0 ? (nx < -0.35 ? '/' : nx > 0.35 ? '\\' : '-') : (nx < -0.35 ? '\\' : nx > 0.35 ? '/' : '_');
-            putCell(buf, x, y, ch, 2);
+          // Upper eyelashes sweeping above open eyelid
+          if (dy < -lidH && dy > -lidH - 1.9 && openness > 0.35 && Math.abs(nx) < 0.88 && (x % 3 === 0)) {
+            putCell(buf, x, y, nx < -0.15 ? '\\' : nx > 0.15 ? '/' : '|', 1);
+            continue;
+          }
+
+          // Almond eyelid rim
+          if (Math.abs(absDy - lidH) < 0.78) {
+            const ch =
+              openness < 0.18
+                ? '='
+                : dy < 0
+                  ? nx < -0.38
+                    ? '/'
+                    : nx > 0.38
+                      ? '\\'
+                      : '='
+                  : nx < -0.38
+                    ? '\\'
+                    : nx > 0.38
+                      ? '/'
+                      : '_';
+            putCell(buf, x, y, ch, 3);
             continue;
           }
 
@@ -480,14 +641,18 @@ export const TEMPLATES = [
             const d = Math.hypot(idx, idy);
 
             if (d <= pupilR) {
-              const isGlint = idx < -pupilR * 0.2 && idy < -pupilR * 0.1 && d > pupilR * 0.2;
-              putCell(buf, x, y, isGlint ? '*' : '@', isGlint ? 3 : 0);
+              const isGlint = idx < -pupilR * 0.18 && idy < -pupilR * 0.08 && d > pupilR * 0.18;
+              const isGlint2 = idx > pupilR * 0.35 && idy > pupilR * 0.28 && d < pupilR * 0.78;
+              putCell(buf, x, y, isGlint ? '*' : isGlint2 ? '+' : '@', isGlint || isGlint2 ? 3 : 0);
             } else if (d <= irisR) {
+              const ang = Math.atan2(idy, idx);
               const radial = 1 - (d - pupilR) / Math.max(0.1, irisR - pupilR);
-              const ch = rampChar(state.charset, 0.35 + radial * 0.55);
-              putCell(buf, x, y, ch, radial > 0.55 ? 3 : 2);
+              const fibers = 0.5 + 0.5 * Math.sin(ang * 14 + d * 1.4 - effT * 1.2);
+              const shade = clamp(0.28 + radial * 0.45 + fibers * 0.25, 0.16, 0.98);
+              putCell(buf, x, y, rampChar(state.charset, shade), d > irisR * 0.86 ? 1 : radial > 0.45 ? 3 : 2);
             } else {
-              putCell(buf, x, y, '.', 0);
+              const scleraShade = clamp(0.25 - Math.abs(nx) * 0.18, 0.06, 0.25);
+              putCell(buf, x, y, scleraShade > 0.15 ? ':' : '.', 0);
             }
           }
         }
@@ -499,13 +664,13 @@ export const TEMPLATES = [
     id: 'cat',
     name: 'Cat',
     category: 'template',
-    type: 'sprite',
+    type: 'entity',
     aliases: ['cat', 'cats', 'kitty', 'kitten', 'feline', 'meow', 'قط', 'قطة', 'قطه', 'بسة', 'بسه'],
     supportsDirection: false,
-    interactionHint: 'Move pointer to guide eyes · click/tap for slow blink & ear twitch',
+    interactionHint: 'Move pointer to guide eyes · click/tap for ear flick & slow blink',
     defaults: { speed: 1.0, size: 'medium', color: 'neon', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Sitting ASCII cat with periodic eye blinks, subtle breathing, ear twitch, and sinuous swaying tail.',
-    interaction: 'Eyes glance toward pointer; click/tap triggers ear twitch and affectionate slow blink.',
+    motion: 'Scene-filling sculpted sitting cat with breathing silhouette, ear twitch, tracking blinking eyes, whiskers, and thick waving spline tail.',
+    interaction: 'Eyes track pointer; click/tap triggers ear flick and slow affectionate blink.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -519,57 +684,123 @@ export const TEMPLATES = [
 
       const ptr = state.ptr;
       if (ptr && ptr.burst > 0) {
-        state.twitch = 0.65;
+        state.twitch = 0.75;
         ptr.burst = 0;
       }
       state.twitch = Math.max(0, state.twitch - dt);
 
       const effT = t * state.speed;
-      const cx = Math.floor(cols * 0.48);
-      const cy = Math.floor(rows * 0.54);
+      const cx = cols * 0.44;
+      const groundY = rows - 2;
+      const scale = Math.min(cols * ASPECT, rows) / 22.0;
+      const breathe = Math.sin(effT * 2.2) * 0.35 * scale;
 
-      const autoBlink = posMod(effT, 4.0) > 3.72;
-      const happyBlink = state.twitch > 0.15;
-      const lookLeft = ptr && ptr.active && ptr.x < 0.38;
-      const lookRight = ptr && ptr.active && ptr.x > 0.62;
+      const bodyCx = cx;
+      const bodyCy = groundY - 5.2 * scale + breathe * 0.4;
+      const bodyRx = 7.4 * scale / ASPECT;
+      const bodyRy = 5.4 * scale;
 
-      const eyeStr = happyBlink
-        ? '^   ^'
-        : autoBlink
-          ? '-   -'
-          : lookLeft
-            ? 'o  o '
-            : lookRight
-              ? ' o  o'
-              : 'o   o';
+      const headCx = cx;
+      const headCy = groundY - 12.2 * scale + breathe;
+      const headRx = 6.2 * scale / ASPECT;
+      const headRy = 4.3 * scale;
 
-      const earRow = state.twitch > 0.3 ? '  /\\_/\\~  ' : '  /\\_/\\   ';
-      const catLines = [
-        earRow,
-        ` ( ${eyeStr} ) `,
-        ' =( ^ )=  ',
-        '  /   \\   ',
-        ' (|   |)  ',
-        '  \\___/   ',
-      ];
-
-      const breatheY = Math.sin(effT * 2.1) > 0.7 ? -0.3 : 0;
-      drawSprite(buf, catLines, cx, cy + breatheY, 2, false, 'o^');
-
-      // Procedurally curling/swaying tail beside the cat
-      const tailBaseX = cx + 5;
-      const tailBaseY = cy + 2;
-      for (let s = 0; s < 6; s++) {
-        const sway = Math.sin(effT * 2.8 - s * 0.55) * (0.7 + s * 0.28);
-        const tx = tailBaseX + s * 0.85 + sway * 0.6;
-        const ty = tailBaseY - s * 0.75 + Math.cos(effT * 2.2 + s * 0.4) * 0.35;
-        const ch = s === 5 ? '~' : s % 2 === 0 ? ')' : '(';
-        putCell(buf, tx, ty, ch, s >= 4 ? 3 : 1);
+      // Ground shadow
+      for (let x = Math.floor(cx - bodyRx * 1.4); x <= Math.ceil(cx + bodyRx * 2.0); x++) {
+        putCell(buf, x, groundY, x % 2 === 0 ? '-' : '.', 0);
       }
 
-      // Ground shadow line
-      for (let dx = -6; dx <= 8; dx++) {
-        putCell(buf, cx + dx, cy + 4, dx % 2 === 0 ? '-' : '.', 0);
+      // Thick articulated waving spine tail sweeping on the right
+      const tailSegs = 22;
+      for (let s = 0; s <= tailSegs; s++) {
+        const u = s / tailSegs;
+        const wave = Math.sin(effT * 3.1 - u * 4.4) * (1.2 + u * 4.2) * scale;
+        const tx = bodyCx + bodyRx * 0.75 + u * 10.5 * scale / ASPECT + wave * 0.85;
+        const ty = groundY - 1.2 * scale - Math.pow(u, 0.85) * 11.5 * scale + Math.cos(effT * 2.4 - u * 3.0) * 0.9 * scale;
+        const thickness = u > 0.8 ? 1 : 2;
+        for (let ox = -thickness; ox <= thickness; ox++) {
+          const ch = u > 0.85 ? '@' : Math.abs(ox) === thickness ? ':' : '#';
+          putCell(buf, tx + ox, ty, ch, u > 0.7 ? 3 : 2);
+        }
+      }
+
+      // Sculpted seated body + paws
+      for (let y = Math.max(0, Math.floor(bodyCy - bodyRy - 1)); y < groundY; y++) {
+        for (let x = Math.max(0, Math.floor(bodyCx - bodyRx - 1)); x <= Math.min(cols - 1, Math.ceil(bodyCx + bodyRx + 1)); x++) {
+          const nx = (x - bodyCx) / bodyRx;
+          const ny = (y - bodyCy) / bodyRy;
+          const d = nx * nx * (1 + ny * 0.22) + ny * ny;
+          if (d <= 1.0) {
+            const shade = clamp(0.85 - d * 0.55 - nx * 0.15, 0.18, 0.92);
+            putCell(buf, x, y, rampChar(state.charset, shade), d > 0.82 ? 1 : 2);
+          }
+        }
+      }
+
+      // Pointed ears (left & right with dynamic flick on twitch)
+      const earFlick = (state.twitch > 0.25 ? Math.sin(effT * 36) * 0.9 : 0) + (posMod(effT, 5.2) > 4.9 ? 0.8 : 0);
+      for (const side of [-1, 1]) {
+        const tipX = headCx + side * (headRx * 0.74) + (side === 1 ? earFlick : 0);
+        const tipY = headCy - headRy * 1.65 + (side === 1 ? Math.abs(earFlick) * 0.4 : 0);
+        const baseY = headCy - headRy * 0.45;
+        for (let y = Math.max(0, Math.floor(tipY)); y <= Math.ceil(baseY); y++) {
+          const frac = clamp((y - tipY) / Math.max(1, baseY - tipY), 0, 1);
+          const halfSpan = frac * 2.8 * scale / ASPECT;
+          const midX = tipX - side * frac * 1.4 * scale / ASPECT;
+          for (let x = Math.floor(midX - halfSpan); x <= Math.ceil(midX + halfSpan); x++) {
+            const inner = Math.abs(x - midX) < halfSpan * 0.48 && frac > 0.35;
+            putCell(buf, x, y, inner ? ':' : '#', inner ? 3 : 2);
+          }
+        }
+      }
+
+      // Sculpted rounded head
+      for (let y = Math.max(0, Math.floor(headCy - headRy - 1)); y <= Math.min(rows - 1, Math.ceil(headCy + headRy + 1)); y++) {
+        for (let x = Math.max(0, Math.floor(headCx - headRx - 1)); x <= Math.min(cols - 1, Math.ceil(headCx + headRx + 1)); x++) {
+          const nx = (x - headCx) / headRx;
+          const ny = (y - headCy) / headRy;
+          const d = nx * nx + ny * ny;
+          if (d <= 1.0) {
+            const shade = clamp(0.88 - d * 0.52, 0.22, 0.95);
+            putCell(buf, x, y, rampChar(state.charset, shade), d > 0.84 ? 1 : 2);
+          }
+        }
+      }
+
+      // Expressive blinking/tracking eyes + nose + twitching whiskers
+      const autoBlink = posMod(effT, 4.0) > 3.72;
+      const happyBlink = state.twitch > 0.15;
+      const gazeOff = ptr && ptr.active ? clamp((ptr.x - 0.45) * 2.2, -1, 1) : Math.sin(effT * 0.9) * 0.8;
+      const eyeY = Math.floor(headCy - 0.5 * scale);
+      const eyeSep = Math.max(3, Math.floor(headRx * 0.42));
+      for (const side of [-1, 1]) {
+        const ex = headCx + side * eyeSep + gazeOff;
+        if (happyBlink) {
+          putCell(buf, ex - 1, eyeY, '/', 3);
+          putCell(buf, ex, eyeY - 1, '^', 3);
+          putCell(buf, ex + 1, eyeY, '\\', 3);
+        } else if (autoBlink) {
+          putCell(buf, ex - 1, eyeY, '-', 3);
+          putCell(buf, ex, eyeY, '-', 3);
+          putCell(buf, ex + 1, eyeY, '-', 3);
+        } else {
+          putCell(buf, ex - 1, eyeY, '(', 3);
+          putCell(buf, ex, eyeY, '@', 3);
+          putCell(buf, ex + 1, eyeY, ')', 3);
+        }
+      }
+      // Nose & mouth
+      putCell(buf, headCx, eyeY + 2, 'v', 3);
+      putCell(buf, headCx - 1, eyeY + 3, '\\', 1);
+      putCell(buf, headCx + 1, eyeY + 3, '/', 1);
+
+      // Whiskers
+      const wBend = Math.sin(effT * 4.2) * 0.45;
+      for (const side of [-1, 1]) {
+        for (let k = 1; k <= 5; k++) {
+          putCell(buf, headCx + side * (headRx * 0.72 + k), eyeY + 1 + wBend * (k / 5), '-', 1);
+          putCell(buf, headCx + side * (headRx * 0.72 + k), eyeY + 2 + (k > 3 ? 1 : 0), '_', 1);
+        }
       }
     },
   },
@@ -578,13 +809,13 @@ export const TEMPLATES = [
     id: 'dog',
     name: 'Dog',
     category: 'template',
-    type: 'sprite',
+    type: 'entity',
     aliases: ['dog', 'dogs', 'puppy', 'pup', 'hound', 'woof', 'كلب', 'جرو'],
     supportsDirection: false,
-    interactionHint: 'Hover to speed tail wag · click/tap for a happy jump',
+    interactionHint: 'Hover to speed tail wag · click/tap for a playful hop',
     defaults: { speed: 1.0, size: 'medium', color: 'amber', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Lively wagging tail, cheerful head bobbing, panting tongue, and playful bounce.',
-    interaction: 'Hover excites faster tail wag; click/tap triggers a happy hop with bark marks.',
+    motion: 'Scene-filling playful dog with bouncing floppy ears, animated panting tongue, spring hop motion, and wide high-speed wagging spline tail.',
+    interaction: 'Hover accelerates tail wag; click/tap launches a joyful jump with bark sparks.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -601,52 +832,107 @@ export const TEMPLATES = [
         state.hop = 1.0;
         ptr.burst = 0;
       }
-      state.hop = Math.max(0, state.hop - dt * 2.4);
+      state.hop = Math.max(0, state.hop - dt * 2.2);
 
       const effT = t * state.speed;
-      const wagRate = (ptr && ptr.active ? 16 : 9) * state.speed;
-      const wagIdx = Math.floor(t * wagRate) % 4;
-      const tails = ['\\', '|', '/', '|'];
-      const tailCh = tails[wagIdx];
-      const tailTip = wagIdx === 0 ? '\\' : wagIdx === 2 ? '/' : '^';
+      const groundY = rows - 2;
+      const scale = Math.min(cols * ASPECT, rows) / 22.0;
+      const idleBounce = Math.abs(Math.sin(effT * 3.4)) * 0.8 * scale;
+      const hopY = Math.sin(state.hop * Math.PI) * 4.2 * scale;
+      const lift = idleBounce + hopY;
 
-      const pant = Math.sin(effT * 5.0) > 0.15;
-      const headBob = Math.sin(effT * 3.4) > 0.35 ? -1 : 0;
-      const hopY = -Math.sin(state.hop * Math.PI) * 3.2;
+      const cx = cols * 0.45;
+      const bodyCx = cx + 1.5 * scale / ASPECT;
+      const bodyCy = groundY - 5.8 * scale - lift * 0.85;
+      const bodyRx = 9.0 * scale / ASPECT;
+      const bodyRy = 4.2 * scale;
 
-      const cx = Math.floor(cols * 0.5);
-      const baseY = Math.floor(rows * 0.58);
-      const dogY = baseY + hopY;
+      const headCx = cx - 6.2 * scale / ASPECT;
+      const headCy = groundY - 11.4 * scale - lift;
+      const headRx = 5.4 * scale / ASPECT;
+      const headRy = 4.1 * scale;
 
-      const head = [
-        '   /^-----^\\  ',
-        '  /  o   o  \\ ',
-        ' ( ==  Y  == )',
-        pant ? '   \\   U   /  ' : '   \\  ---  /  ',
-      ];
-      const body = [
-        '    /====\\    ',
-        '   /|    |\\   ',
-        '  / |____| \\  ',
-        '    ||  ||    ',
-      ];
-
-      drawSprite(buf, head, cx - 2, dogY - 3 + headBob * 0.4, 2, false, 'oU');
-      drawSprite(buf, body, cx - 2, dogY + 1, 1, false, '=');
-
-      // Animated wagging tail on right side
-      putCell(buf, cx + 4, dogY + 1, tailCh, 3);
-      putCell(buf, cx + 5 + (wagIdx === 2 ? 1 : wagIdx === 0 ? -1 : 0), dogY, tailTip, 3);
-
-      // Happy bark marks on jump
-      if (state.hop > 0.25) {
-        putCell(buf, cx - 10, dogY - 5, '!', 3);
-        putCell(buf, cx - 12, dogY - 4, '!', 2);
+      // Ground
+      for (let x = 2; x < cols - 2; x++) {
+        putCell(buf, x, groundY, x % 4 === 0 ? '_' : '.', 0);
       }
 
-      // Ground line
-      for (let dx = -10; dx <= 10; dx++) {
-        putCell(buf, cx + dx, baseY + 4, dx % 3 === 0 ? '_' : '.', 0);
+      // High-energy wagging spline tail sweeping rapidly behind body
+      const wagRate = (ptr && ptr.active ? 18 : 11) * state.speed;
+      const wagSwing = Math.sin(t * wagRate) * 0.95;
+      for (let s = 0; s <= 14; s++) {
+        const u = s / 14;
+        const ang = -0.85 + wagSwing * (0.65 + u * 0.65);
+        const tx = bodyCx + bodyRx * 0.86 + Math.cos(ang) * u * 7.5 * scale / ASPECT;
+        const ty = bodyCy - 0.8 * scale + Math.sin(ang) * u * 7.5 * scale;
+        putCell(buf, tx, ty, u > 0.7 ? '@' : '#', u > 0.55 ? 3 : 2);
+        putCell(buf, tx + 1, ty, u > 0.7 ? '*' : '=', u > 0.55 ? 3 : 1);
+      }
+
+      // Legs
+      for (const lxOff of [-0.58, -0.22, 0.34, 0.66]) {
+        const lx = bodyCx + lxOff * bodyRx;
+        const legBottom = Math.min(groundY - 1, bodyCy + bodyRy + 2.2 * scale - (lxOff < 0 ? hopY * 0.3 : 0));
+        for (let y = Math.floor(bodyCy + bodyRy * 0.5); y <= Math.ceil(legBottom); y++) {
+          putCell(buf, lx, y, '|', 1);
+          putCell(buf, lx + 1, y, '#', 1);
+        }
+      }
+
+      // Torso & collar
+      for (let y = Math.max(0, Math.floor(bodyCy - bodyRy - 1)); y <= Math.min(groundY - 1, Math.ceil(bodyCy + bodyRy + 1)); y++) {
+        for (let x = Math.max(0, Math.floor(bodyCx - bodyRx - 1)); x <= Math.min(cols - 1, Math.ceil(bodyCx + bodyRx + 1)); x++) {
+          const nx = (x - bodyCx) / bodyRx;
+          const ny = (y - bodyCy) / bodyRy;
+          const d = nx * nx + ny * ny;
+          if (d <= 1.0) {
+            const isCollar = nx < -0.58 && nx > -0.78;
+            putCell(buf, x, y, isCollar ? '=' : rampChar(state.charset, clamp(0.84 - d * 0.5, 0.2, 0.9)), isCollar ? 3 : 2);
+          }
+        }
+      }
+
+      // Sculpted head + snout
+      for (let y = Math.max(0, Math.floor(headCy - headRy - 1)); y <= Math.min(groundY - 1, Math.ceil(headCy + headRy + 1)); y++) {
+        for (let x = Math.max(0, Math.floor(headCx - headRx * 1.35)); x <= Math.min(cols - 1, Math.ceil(headCx + headRx + 1)); x++) {
+          const nx = (x - headCx) / headRx;
+          const ny = (y - headCy) / headRy;
+          const dHead = nx * nx + ny * ny;
+          const sx = (x - (headCx - headRx * 0.85)) / (headRx * 0.65);
+          const sy = (y - (headCy + headRy * 0.22)) / (headRy * 0.52);
+          const dSnout = sx * sx + sy * sy;
+          if (dHead <= 1.0 || dSnout <= 1.0) {
+            const d = Math.min(dHead, dSnout);
+            putCell(buf, x, y, rampChar(state.charset, clamp(0.88 - d * 0.52, 0.22, 0.94)), d > 0.8 ? 1 : 2);
+          }
+        }
+      }
+
+      // Bouncing floppy ear
+      const earLift = Math.sin(effT * 6.8) * 0.9 + (ptr && ptr.active ? -1.0 : 0);
+      for (let ey = 0; ey < Math.max(4, Math.floor(5.2 * scale)); ey++) {
+        const ex = headCx + headRx * 0.45 + ey * 0.35 + earLift * 0.3;
+        const py = headCy - headRy * 0.5 + ey - Math.max(0, -earLift) * 0.4;
+        putCell(buf, ex, py, '#', 1);
+        putCell(buf, ex + 1, py, '%', 1);
+        putCell(buf, ex + 2, py, ':', 0);
+      }
+
+      // Eye, nose, and panting tongue
+      putCell(buf, headCx - headRx * 0.28, headCy - headRy * 0.22, '@', 3);
+      putCell(buf, headCx - headRx * 1.38, headCy + headRy * 0.12, '@', 3);
+      const pant = Math.sin(effT * 6.5) > -0.1;
+      if (pant) {
+        const tongueLen = Math.sin(effT * 6.5) > 0.55 ? 2 : 1;
+        for (let tl = 1; tl <= tongueLen; tl++) {
+          putCell(buf, headCx - headRx * 1.05, headCy + headRy * 0.65 + tl, tl === tongueLen ? 'U' : '|', 3);
+        }
+      }
+
+      // Excitement bark sparks on hop
+      if (state.hop > 0.2) {
+        putCell(buf, headCx - headRx * 1.9, headCy - 3, '!', 3);
+        putCell(buf, headCx - headRx * 2.2, headCy - 2, '*', 3);
       }
     },
   },
@@ -655,13 +941,13 @@ export const TEMPLATES = [
     id: 'rocket',
     name: 'Rocket',
     category: 'template',
-    type: 'sprite',
+    type: 'entity',
     aliases: ['rocket', 'rockets', 'spaceship', 'ship', 'launch', 'space', 'صاروخ', 'مركبة'],
     supportsDirection: false,
-    interactionHint: 'Move pointer to steer · click/tap for turbo launch',
+    interactionHint: 'Move pointer to steer flight · click/tap for turbo afterburner',
     defaults: { speed: 1.0, size: 'medium', color: 'neon', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Idle ignition hover, roaring flame exhaust plume, starfield parallax, and full liftoff launch loop.',
-    interaction: 'Horizontal pointer steers the rocket; click/tap fires turbo launch boost.',
+    motion: 'Full-scene contoured launch rocket with ignition tremble, 32-particle billowing exhaust plume, parallax stars, and liftoff ascent loop.',
+    interaction: 'Pointer steers horizontal bank; click/tap triggers immediate turbo afterburner boost.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -671,11 +957,16 @@ export const TEMPLATES = [
         state.init = true;
         state.initCols = cols;
         state.initRows = rows;
-        state.stars = Array.from({ length: 28 }, () => ({
+        state.stars = Array.from({ length: 42 }, () => ({
           x: rng.next() * cols,
           y: rng.next() * rows,
-          sp: 4 + rng.next() * 12,
-          ch: rng.next() > 0.6 ? '*' : '.',
+          sp: 5 + rng.next() * 18,
+          bright: rng.next(),
+        }));
+        state.plume = Array.from({ length: 32 }, () => ({
+          ageOff: rng.next(),
+          spread: (rng.next() - 0.5) * 2.0,
+          sp: 1.4 + rng.next() * 2.2,
         }));
         state.boost = 0;
         state.rx = cols * 0.5;
@@ -690,56 +981,85 @@ export const TEMPLATES = [
 
       const effT = t * state.speed;
       const cycle = posMod(effT, 10.0);
-      const isLaunching = cycle > 3.2 || state.boost > 0.1;
+      const isLaunching = cycle > 2.8 || state.boost > 0.1;
 
-      const starSpeedMult = isLaunching ? 2.6 + state.boost * 2.0 : 0.7;
+      // Parallax streaking starfield
+      const starMult = isLaunching ? 2.8 + state.boost * 2.4 : 0.65;
       for (let i = 0; i < state.stars.length; i++) {
         const st = state.stars[i];
-        const sy = posMod(st.y + effT * st.sp * starSpeedMult, rows);
-        putCell(buf, st.x, sy, isLaunching && st.sp > 11 ? '|' : st.ch, st.ch === '*' ? 1 : 0);
+        const sy = posMod(st.y + effT * st.sp * starMult, rows);
+        const ch = isLaunching && st.sp > 14 ? '|' : st.bright > 0.7 ? '*' : '.';
+        putCell(buf, st.x, sy, ch, st.bright > 0.75 ? 2 : 0);
       }
 
-      let targetX = cols * 0.5 + Math.sin(effT * 1.4) * (cols * 0.08);
+      let targetX = cols * 0.5 + Math.sin(effT * 1.15) * (cols * 0.10);
       if (ptr && ptr.active) {
-        targetX = clamp(ptr.x * cols, 8, cols - 8);
+        targetX = clamp(ptr.x * cols, 12, cols - 12);
       }
       state.rx += (targetX - state.rx) * (t === 0 ? 1 : Math.min(1, dt * 7));
 
       let ry;
-      if (cycle < 3.2) {
-        // Hover & ignition tremble
-        ry = rows * 0.6 + Math.sin(effT * 18) * 0.35;
-      } else if (cycle < 7.2) {
-        // Ascent
-        const p = (cycle - 3.2) / 4.0;
-        ry = rows * 0.6 - p * p * (rows + 10);
+      if (cycle < 2.8) {
+        ry = rows * 0.50 + Math.sin(effT * 24) * 0.35;
+      } else if (cycle < 7.0) {
+        const p = (cycle - 2.8) / 4.2;
+        ry = rows * 0.50 - p * p * (rows + 14);
       } else {
-        // Re-entry descent into hover
-        const p = (cycle - 7.2) / 2.8;
-        ry = rows + 6 - p * (rows * 0.4 + 6);
+        const p = (cycle - 7.0) / 3.0;
+        ry = rows + 10 - smoothstep(0, 1, p) * (rows * 0.50 + 10);
       }
-      if (state.boost > 0.1) {
-        ry -= state.boost * 4.0;
-      }
+      if (state.boost > 0.1) ry -= state.boost * 3.5;
 
-      const jitterX = isLaunching ? Math.sin(effT * 42) * 0.6 : 0;
+      const jitterX = isLaunching ? Math.sin(effT * 46) * 0.65 : Math.sin(effT * 30) * 0.25;
       const cx = state.rx + jitterX;
+      const rockH = Math.max(10, Math.floor(rows * 0.54));
+      const rockHalfW = Math.max(3.6, cols * 0.068);
+      const noseY = ry - rockH * 0.52;
+      const tailY = ry + rockH * 0.48;
 
-      // Exhaust plume underneath nozzle
-      const flameLen = isLaunching ? 6 : 3;
-      const flameChars = ['V', 'v', '*', '^', ':'];
-      for (let f = 0; f < flameLen; f++) {
-        const spread = Math.max(0, 2 - Math.floor(f * 0.45));
-        for (let dx = -spread; dx <= spread; dx++) {
-          const flick = Math.sin(effT * 24 + f * 1.9 + dx * 2.3);
-          if (flick > -0.35 || f < 2) {
-            const ch = flameChars[(f + Math.floor(effT * 16 + Math.abs(dx))) % flameChars.length];
-            putCell(buf, cx + dx, ry + 4 + f, ch, f < 2 ? 3 : f < 4 ? 2 : 1);
+      // Roaring billowing particle exhaust plume
+      const plumeLen = (isLaunching ? rows * 0.46 : rows * 0.24) * (1 + state.boost * 0.35);
+      for (let i = 0; i < state.plume.length; i++) {
+        const pl = state.plume[i];
+        const age = posMod(effT * pl.sp + pl.ageOff, 1.0);
+        const py = tailY + 0.5 + age * plumeLen;
+        const spread = pl.spread * (rockHalfW * 0.42 + age * rockHalfW * 1.55);
+        const px = cx + spread + Math.sin(effT * 18 + i) * 0.4;
+        const ch = age < 0.25 ? '@' : age < 0.48 ? '#' : age < 0.72 ? '*' : age < 0.88 ? ':' : '.';
+        const tone = age < 0.32 ? 3 : age < 0.65 ? 2 : age < 0.85 ? 1 : 0;
+        putCell(buf, px, py, ch, tone);
+      }
+
+      // Sculpted rocket body, ogive nosecone, swept fins & glowing porthole
+      for (let y = Math.floor(noseY); y <= Math.ceil(tailY); y++) {
+        const ny = clamp((y - noseY) / Math.max(1, tailY - noseY), 0, 1);
+        let halfW;
+        if (ny < 0.32) {
+          halfW = rockHalfW * Math.pow(ny / 0.32, 0.72);
+        } else {
+          halfW = rockHalfW * (1 - (ny - 0.32) * 0.12);
+        }
+        // Swept delta side fins on lower 35%
+        const finExtra = ny > 0.62 ? ((ny - 0.62) / 0.38) * (rockHalfW * 1.05) : 0;
+        const totalHalf = Math.ceil(halfW + finExtra);
+
+        for (let dx = -totalHalf; dx <= totalHalf; dx++) {
+          const adx = Math.abs(dx);
+          if (adx <= halfW) {
+            // Glowing cockpit porthole around ny = 0.44
+            const pd = Math.hypot((dx * ASPECT) / (rockHalfW * 0.28), (ny - 0.44) / 0.11);
+            if (pd < 1.0) {
+              putCell(buf, cx + dx, y, pd < 0.55 ? 'O' : 'o', 3);
+            } else {
+              const cyl = 1 - Math.pow(adx / Math.max(0.5, halfW), 2);
+              const ch = ny < 0.12 ? '^' : rampChar(state.charset, clamp(0.35 + cyl * 0.58, 0.2, 0.95));
+              putCell(buf, cx + dx, y, ch, ny < 0.22 || cyl > 0.65 ? 3 : 2);
+            }
+          } else if (finExtra > 0 && adx <= halfW + finExtra) {
+            putCell(buf, cx + dx, y, dx < 0 ? '/' : '\\', 1);
           }
         }
       }
-
-      drawSprite(buf, ROCKET_BODY, cx, ry, 2, false, 'o/\\');
     },
   },
 
@@ -747,13 +1067,13 @@ export const TEMPLATES = [
     id: 'heart',
     name: 'Heart',
     category: 'template',
-    type: 'procedural',
+    type: 'entity',
     aliases: ['heart', 'hearts', 'love', 'pulse', 'heartbeat', 'قلب', 'حب'],
     supportsDirection: false,
-    interactionHint: 'Hover for radiant glow · click/tap for strong pulse',
+    interactionHint: 'Hover to intensify radiance · click/tap for shockwave pulse',
     defaults: { speed: 1.0, size: 'medium', color: 'rose', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Mathematical implicit heart surface with realistic double-beat cardiac lub-dub pulse.',
-    interaction: 'Hover intensifies inner radiance; click/tap launches a shockwave beat.',
+    motion: 'Full-scene 3D-shaded volumetric beating heart with realistic lub-dub cardiac pulse and radiating pulse shockwave rings.',
+    interaction: 'Hover amplifies core radiance; click/tap launches an immediate expanding pulse ring.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -770,20 +1090,22 @@ export const TEMPLATES = [
         state.kick = 1.0;
         ptr.burst = 0;
       }
-      state.kick = Math.max(0, state.kick - dt * 2.2);
+      state.kick = Math.max(0, state.kick - dt * 2.0);
 
       const effT = t * state.speed;
-      // Double-beat lub-dub pulse curve
       const beatP = posMod(effT * 1.15, 1.0);
       const lub = Math.exp(-Math.pow((beatP - 0.14) / 0.065, 2));
-      const dub = 0.65 * Math.exp(-Math.pow((beatP - 0.32) / 0.075, 2));
-      const pulse = lub + dub + state.kick * 0.9;
-      const scale = 1.0 + pulse * 0.16;
+      const dub = 0.68 * Math.exp(-Math.pow((beatP - 0.32) / 0.075, 2));
+      const pulse = lub + dub + state.kick * 0.95;
+      const scale = 1.0 + pulse * 0.18;
 
       const hoverBoost = ptr && ptr.active ? 0.18 : 0;
       const cx = cols * 0.5;
       const cy = rows * 0.52;
-      const radius = Math.min(cols * ASPECT, rows) * 0.38 * scale;
+      const radius = Math.min(cols * ASPECT, rows) * 0.44 * scale;
+
+      // Radiating shockwave pulse ring expanding cleanly across the background
+      const waveExpand = beatP * 1.55;
 
       for (let y = 0; y < rows; y++) {
         for (let x = 0; x < cols; x++) {
@@ -793,12 +1115,24 @@ export const TEMPLATES = [
           const val = a * a * a - nx * nx * ny * ny * ny;
 
           if (val <= 0) {
-            const depth = clamp(Math.pow(-val, 0.25) + pulse * 0.25 + hoverBoost, 0.1, 1);
-            const ch = rampChar(state.charset, depth);
-            const tone = depth > 0.76 ? 3 : depth > 0.48 ? 2 : 1;
+            // Directional 3D specular shading (brighter toward upper-left lobe)
+            const depth = Math.pow(-val, 0.26);
+            const light = clamp(depth * 0.72 + (-nx * 0.24 + ny * 0.28) + pulse * 0.24 + hoverBoost, 0.14, 1.0);
+            const ch = rampChar(state.charset, light);
+            const tone = light > 0.78 ? 3 : light > 0.46 ? 2 : 1;
             putCell(buf, x, y, ch, tone);
-          } else if (val < 0.22 + pulse * 0.26) {
-            putCell(buf, x, y, val < 0.08 ? ':' : '.', 0);
+          } else {
+            // Concentric expanding cardiac pulse wave
+            const ringScale = 1.0 + waveExpand;
+            const rnx = nx / ringScale;
+            const rny = ny / ringScale;
+            const ra = rnx * rnx + rny * rny - 1;
+            const rVal = ra * ra * ra - rnx * rnx * rny * rny * rny;
+            if (Math.abs(rVal) < 0.18 && beatP > 0.08 && beatP < 0.88) {
+              putCell(buf, x, y, beatP < 0.42 ? ':' : '.', beatP < 0.38 ? 1 : 0);
+            } else if (val < 0.20 + pulse * 0.28) {
+              putCell(buf, x, y, val < 0.08 ? '+' : '.', 1);
+            }
           }
         }
       }
@@ -809,13 +1143,13 @@ export const TEMPLATES = [
     id: 'tree',
     name: 'Tree',
     category: 'template',
-    type: 'procedural',
+    type: 'entity',
     aliases: ['tree', 'trees', 'forest', 'oak', 'pine', 'leaf', 'leaves', 'شجرة', 'شجره', 'شجر'],
     supportsDirection: true,
-    interactionHint: 'Move pointer for wind gust · click/tap for falling leaf burst',
+    interactionHint: 'Move pointer for wind gust · click/tap for falling leaf shower',
     defaults: { speed: 1.0, size: 'medium', color: 'matrix', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Height-weighted swaying foliage canopy with textured trunk and gently falling leaves.',
-    interaction: 'Pointer controls wind direction/strength; click/tap shakes loose a burst of leaves.',
+    motion: 'Full-scene sculpted wind-swept tree with flexing trunk/branches, volumetric multi-lobe canopy, and 24 tumbling falling leaves.',
+    interaction: 'Pointer controls wind direction/strength; click/tap shakes loose a sudden leaf shower.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -825,12 +1159,12 @@ export const TEMPLATES = [
         state.init = true;
         state.initCols = cols;
         state.initRows = rows;
-        state.leaves = Array.from({ length: 14 }, () => ({
-          x: cols * (0.28 + rng.next() * 0.44),
-          y: rows * (0.15 + rng.next() * 0.65),
-          vy: 1.6 + rng.next() * 2.0,
+        state.leaves = Array.from({ length: 24 }, () => ({
+          x: cols * (0.20 + rng.next() * 0.60),
+          y: rows * (0.12 + rng.next() * 0.72),
+          vy: 1.8 + rng.next() * 2.6,
           phase: rng.next() * Math.PI * 2,
-          ch: rng.next() > 0.5 ? ',' : '*',
+          ch: rng.next() > 0.55 ? '*' : rng.next() > 0.3 ? ',' : '~',
         }));
         state.gust = 0;
       }
@@ -844,56 +1178,68 @@ export const TEMPLATES = [
 
       const dir = state.direction === 'left' ? -1 : 1;
       const effT = t * state.speed;
-      const ptrWind = ptr && ptr.active ? (ptr.x - 0.5) * 3.5 : dir * 1.1;
-      const wind = ptrWind + Math.sin(effT * 1.7) * 0.8 + state.gust * 2.2 * dir;
+      const ptrWind = ptr && ptr.active ? (ptr.x - 0.5) * 4.5 : dir * 1.3;
+      const wind = ptrWind + Math.sin(effT * 1.6) * 0.95 + state.gust * 2.6 * dir;
 
-      const cx = Math.floor(cols * 0.5);
+      const cx = cols * 0.5;
       const groundY = rows - 2;
 
-      // Ground
-      for (let x = 2; x < cols - 2; x++) {
-        putCell(buf, x, groundY, x % 5 === 0 ? ',' : '_', 0);
+      // Rolling grass horizon
+      for (let x = 0; x < cols; x++) {
+        const hill = Math.sin(x * 0.14) > 0.45 ? 1 : 0;
+        putCell(buf, x, groundY - hill, x % 3 === 0 ? ',' : '_', 0);
+        if (hill) putCell(buf, x, groundY, '.', 0);
       }
 
-      // Trunk
-      const trunkTop = Math.floor(rows * 0.55);
+      // Flexing curved trunk + 3 main branches
+      const trunkTop = Math.floor(rows * 0.48);
       for (let y = trunkTop; y < groundY; y++) {
         const hRatio = (groundY - y) / Math.max(1, groundY - trunkTop);
-        const sway = Math.floor(wind * 0.25 * hRatio + 0.5);
-        const half = y >= groundY - 2 ? 2 : 1;
+        const sway = wind * 0.55 * hRatio * hRatio;
+        const half = y >= groundY - 2 ? 3 : y >= groundY - 5 ? 2 : 1;
         for (let dx = -half; dx <= half; dx++) {
-          const ch = dx === -half ? '|' : dx === half ? '|' : '#';
-          putCell(buf, cx + sway + dx, y, ch, 1);
+          const ch = Math.abs(dx) === half ? '|' : '#';
+          putCell(buf, cx + sway + dx, y, ch, Math.abs(dx) === 0 ? 1 : 0);
         }
       }
 
-      // Swaying canopy lobes
-      const canopyCy = Math.floor(rows * 0.36);
-      const canopyRx = Math.max(8, Math.floor(cols * 0.22));
-      const canopyRy = Math.max(4, Math.floor(rows * 0.26));
-      for (let y = 1; y < trunkTop + 2; y++) {
-        const heightFactor = clamp((groundY - y) / rows, 0, 1);
-        const rowSway = Math.sin(effT * 2.1 + y * 0.35) * 0.8 + wind * heightFactor * 1.4;
+      // Volumetric multi-lobe swaying canopy (3 overlapping organic clouds)
+      const lobes = [
+        { ox: 0.0, oy: -0.22, rx: 0.24, ry: 0.26 },
+        { ox: -0.15, oy: -0.09, rx: 0.19, ry: 0.21 },
+        { ox: 0.15, oy: -0.10, rx: 0.19, ry: 0.21 },
+      ];
+      const baseCy = rows * 0.50;
+
+      for (let y = 1; y < trunkTop + 3; y++) {
+        const hFactor = clamp((groundY - y) / rows, 0, 1);
+        const rowSway = Math.sin(effT * 2.2 + y * 0.32) * 0.95 + wind * hFactor * 1.85;
         for (let x = 1; x < cols - 1; x++) {
-          const nx = (x - (cx + rowSway)) / canopyRx;
-          const ny = (y - canopyCy) / canopyRy;
-          const d = nx * nx + ny * ny + Math.sin(x * 0.7 + y * 1.1) * 0.14;
-          if (d < 1.0) {
-            const shade = clamp(1 - d * 0.75 + Math.sin(effT * 3 + x * 0.4) * 0.1, 0.15, 1);
-            const ch = rampChar(state.charset, shade);
-            const tone = shade > 0.72 ? 3 : shade > 0.42 ? 2 : 1;
+          let bestD = 9;
+          for (let l = 0; l < lobes.length; l++) {
+            const lb = lobes[l];
+            const nx = (x - (cx + lb.ox * cols + rowSway)) / (cols * lb.rx);
+            const ny = (y - (baseCy + lb.oy * rows)) / (rows * lb.ry);
+            const d = nx * nx + ny * ny + Math.sin(x * 0.65 + y * 1.05 - effT * 1.8) * 0.13;
+            if (d < bestD) bestD = d;
+          }
+          if (bestD < 1.0) {
+            const light = clamp(1.05 - bestD * 0.78 - ((y / rows) * 0.22) + Math.sin(effT * 2.8 + x * 0.35) * 0.10, 0.16, 0.98);
+            const ch = rampChar(state.charset, light);
+            const tone = light > 0.72 ? 3 : light > 0.42 ? 2 : 1;
             putCell(buf, x, y, ch, tone);
           }
         }
       }
 
-      // Falling leaves drifting in sine arcs
-      const fallMult = 1 + state.gust * 1.8;
+      // 24 tumbling falling leaves drifting in wind gusts
+      const fallMult = 1 + state.gust * 2.0;
+      const topLeafY = Math.floor(rows * 0.18);
+      const spanY = Math.max(4, groundY - topLeafY);
       for (let i = 0; i < state.leaves.length; i++) {
         const lf = state.leaves[i];
-        const spanY = Math.max(4, groundY - Math.floor(rows * 0.22));
-        const ly = Math.floor(rows * 0.22) + posMod(lf.y + effT * lf.vy * fallMult, spanY);
-        const lx = posMod(lf.x + effT * wind * 2.1 + Math.sin(effT * 2.5 + lf.phase) * 2.4, cols);
+        const ly = topLeafY + posMod(lf.y + effT * lf.vy * fallMult, spanY);
+        const lx = posMod(lf.x + effT * wind * 2.6 + Math.sin(effT * 2.8 + lf.phase) * 2.8, cols);
         putCell(buf, lx, ly, lf.ch, i % 3 === 0 ? 3 : 2);
       }
     },
@@ -903,13 +1249,13 @@ export const TEMPLATES = [
     id: 'car',
     name: 'Car',
     category: 'template',
-    type: 'sprite',
+    type: 'entity',
     aliases: ['car', 'cars', 'auto', 'vehicle', 'drive', 'race', 'سيارة', 'سياره'],
     supportsDirection: true,
-    interactionHint: 'Click/tap to toggle high-beam headlights & turbo boost',
+    interactionHint: 'Click/tap to toggle high-beam headlights & turbo surge',
     defaults: { speed: 1.0, size: 'medium', color: 'neon', charset: 'classic', direction: 'right', seed: 1337 },
-    motion: 'Side-profile car cruising with spinning wheel spokes, scrolling dashed road, exhaust puffs, and headlight beams.',
-    interaction: 'Click/tap toggles high-beam headlight cone + turbo boost.',
+    motion: 'Full-scene aerodynamic night-drive car with spinning multi-spoke wheels, volumetric headlight beam cone, scrolling skyline, highway dashes, and exhaust puffs.',
+    interaction: 'Click/tap toggles high-beam light cone & turbo speed surge.',
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
@@ -928,57 +1274,121 @@ export const TEMPLATES = [
         state.turbo = 1.0;
         ptr.burst = 0;
       }
-      state.turbo = Math.max(0, state.turbo - dt * 1.1);
+      state.turbo = Math.max(0, state.turbo - dt * 1.0);
 
       const dir = state.direction === 'left' ? -1 : 1;
-      const effT = t * state.speed * (1 + state.turbo * 0.8);
+      const effT = t * state.speed * (1 + state.turbo * 0.85);
       const roadY = rows - 3;
 
-      // Distant stars / skyline dots scrolling slowly
-      for (let i = 0; i < 14; i++) {
-        const sx = posMod(i * 11.7 - effT * 3.5 * dir, cols);
-        const sy = 2 + (i * 3) % Math.max(3, roadY - 7);
+      // Scrolling night skyline & stars
+      for (let x = 0; x < cols; x++) {
+        const worldX = Math.floor(posMod(x + effT * 4.5 * dir, 120));
+        const bHeight = ((worldX * 7 + 3) % 13 < 4) ? 2 + ((Math.floor(worldX / 5) * 3) % 5) : 0;
+        for (let h = 1; h <= bHeight; h++) {
+          const sy = roadY - 7 - h;
+          if (sy >= 1) putCell(buf, x, sy, h === bHeight ? '_' : '|', 0);
+        }
+      }
+      for (let i = 0; i < 16; i++) {
+        const sx = posMod(i * 11.7 - effT * 2.2 * dir, cols);
+        const sy = 1 + (i * 3) % Math.max(3, roadY - 10);
         putCell(buf, sx, sy, i % 4 === 0 ? '+' : '.', 0);
       }
 
-      // Scrolling dashed highway
+      // High-speed scrolling highway & dashed lane stripes
       for (let x = 0; x < cols; x++) {
         putCell(buf, x, roadY + 1, '_', 0);
-        const dash = Math.floor(posMod(x + effT * 24 * dir, 8));
-        if (dash < 4) putCell(buf, x, roadY, '=', 1);
+        const dash = Math.floor(posMod(x + effT * 30 * dir, 10));
+        if (dash < 5) putCell(buf, x, roadY, '=', 1);
       }
 
-      const carX = cols * 0.5 + Math.sin(effT * 1.4) * (cols * 0.1);
-      const bounce = Math.floor(effT * 14) % 4 === 0 ? -0.35 : 0;
-      const carY = roadY - 3 + bounce;
+      const carLen = Math.max(24, Math.min(38, Math.floor(cols * 0.48)));
+      const halfL = carLen * 0.5;
+      const carX = cols * (0.44 - dir * 0.04) + Math.sin(effT * 1.25) * (cols * 0.08);
+      const bounce = Math.sin(effT * 18) > 0.7 ? -0.45 : 0;
+      const wheelY = roadY - 1.4;
+      const bodyBaseY = roadY - 2.4 + bounce;
+      const bodyH = Math.max(6, Math.floor(rows * 0.34));
 
-      // Animated wheel spokes
-      const spoke = WHEEL_CHARS[Math.floor(effT * 16) % WHEEL_CHARS.length];
-      const frames = CAR_BASE.map((line, idx) => (idx === 4 ? line.replace(/o/g, spoke) : line));
-
-      // Headlight beam cone
+      // Sweeping volumetric headlight cone ahead of the car
       if (state.highBeam) {
-        const beamStart = carX + dir * 11;
-        const beamLen = state.turbo > 0.1 ? 16 : 11;
+        const beamLen = Math.floor(cols * (state.turbo > 0.1 ? 0.36 : 0.28));
+        const frontX = carX + dir * (halfL + 1);
         for (let d = 0; d < beamLen; d++) {
-          const bx = beamStart + d * dir;
-          const spread = Math.floor(d / 4);
-          for (let dy = -spread; dy <= spread; dy++) {
-            const ch = d < 4 ? '=' : d < 8 ? '-' : '.';
-            putCell(buf, bx, carY + 1 + dy, ch, d < 5 ? 3 : 1);
+          const bx = frontX + d * dir;
+          const spread = 0.5 + (d / beamLen) * 3.8;
+          for (let dy = -Math.ceil(spread); dy <= Math.ceil(spread); dy++) {
+            const distN = Math.abs(dy) / (spread + 0.5);
+            if (distN > 1) continue;
+            const inten = (1 - d / beamLen) * (1 - distN * 0.65);
+            const ch = inten > 0.65 ? '=' : inten > 0.38 ? '-' : '.';
+            putCell(buf, bx, bodyBaseY - 1.5 + dy, ch, inten > 0.55 ? 3 : inten > 0.25 ? 1 : 0);
           }
         }
       }
 
-      // Exhaust puffs behind tailpipe
-      for (let p = 0; p < 4; p++) {
-        const age = posMod(effT * 3.5 + p * 0.25, 1.0);
-        const ex = carX - dir * (11 + age * 10);
-        const ey = carY + 2 - age * 2.2 + Math.sin(effT * 6 + p) * 0.4;
-        putCell(buf, ex, ey, age < 0.35 ? 'o' : age < 0.7 ? 'O' : '.', age < 0.4 ? 1 : 0);
+      // Exhaust smoke puffs trailing behind rear bumper
+      for (let p = 0; p < 6; p++) {
+        const age = posMod(effT * 3.8 + p * 0.166, 1.0);
+        const ex = carX - dir * (halfL + 1.5 + age * 14);
+        const ey = bodyBaseY - age * 2.8 + Math.sin(effT * 7 + p) * 0.45;
+        putCell(buf, ex, ey, age < 0.3 ? 'o' : age < 0.65 ? 'O' : '.', age < 0.35 ? 2 : 0);
       }
 
-      drawSprite(buf, frames, carX, carY, 2, dir === -1, spoke);
+      // Sculpted aerodynamic car silhouette (lower chassis + sleek fastback cabin)
+      for (let dx = -Math.ceil(halfL); dx <= Math.ceil(halfL); dx++) {
+        // Normalize s along car: -1 rear -> +1 front (mirrored cleanly by dir!)
+        const s = (dx * dir) / halfL;
+        if (Math.abs(s) > 1.0) continue;
+
+        let roofFrac = 0.46;
+        if (s > -0.68 && s < 0.46) {
+          // Cabin dome
+          const ct = (s + 0.68) / 1.14;
+          roofFrac = 0.46 + Math.sin(ct * Math.PI) * 0.54;
+        } else if (s >= 0.46) {
+          // Tapered sporty hood
+          roofFrac = 0.46 * (1 - ((s - 0.46) / 0.54) * 0.38);
+        }
+        const topY = Math.floor(bodyBaseY - bodyH * roofFrac);
+        for (let y = topY; y <= Math.floor(bodyBaseY); y++) {
+          const isCabinWindow = s > -0.46 && s < 0.28 && y < bodyBaseY - bodyH * 0.46;
+          const isHeadlight = s > 0.86 && y >= bodyBaseY - 2 && y <= bodyBaseY - 1;
+          const isTaillight = s < -0.88 && y >= bodyBaseY - 2 && y <= bodyBaseY - 1;
+          if (isHeadlight) {
+            putCell(buf, carX + dx, y, '@', 3);
+          } else if (isTaillight) {
+            putCell(buf, carX + dx, y, '*', 3);
+          } else if (isCabinWindow) {
+            putCell(buf, carX + dx, y, y === topY ? '_' : '/', 3);
+          } else {
+            const shade = clamp(0.85 - Math.abs(s) * 0.35 - ((bodyBaseY - y) / bodyH) * 0.2, 0.25, 0.94);
+            putCell(buf, carX + dx, y, rampChar(state.charset, shade), y === topY ? 3 : 2);
+          }
+        }
+      }
+
+      // Rotating multi-spoke wheels
+      const wheelR = Math.max(1.5, Math.min(2.3, rows * 0.095));
+      const spokeAngle = effT * 14 * dir;
+      for (const wSign of [-0.56, 0.56]) {
+        const wx = carX + wSign * halfL;
+        for (let dy = -Math.ceil(wheelR); dy <= Math.ceil(wheelR); dy++) {
+          for (let dx = -Math.ceil(wheelR / ASPECT); dx <= Math.ceil(wheelR / ASPECT); dx++) {
+            const d = Math.hypot(dx * ASPECT, dy);
+            if (d > wheelR + 0.15) continue;
+            if (d > wheelR - 0.55) {
+              putCell(buf, wx + dx, wheelY + dy, 'O', 2);
+            } else if (d < 0.55) {
+              putCell(buf, wx + dx, wheelY + dy, '@', 3);
+            } else {
+              const ang = Math.atan2(dy, dx * ASPECT) - spokeAngle;
+              const onSpoke = Math.abs(Math.sin(ang * 2)) < 0.42;
+              putCell(buf, wx + dx, wheelY + dy, onSpoke ? '+' : '.', onSpoke ? 3 : 1);
+            }
+          }
+        }
+      }
     },
   },
 ];
