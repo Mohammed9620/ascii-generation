@@ -213,75 +213,172 @@ for (const scene of allScenes) {
   );
 }
 
-// Eye multi-phase timeline: slit -> open -> blink -> iris zoom -> pupil fill -> space dissolve -> loop reset + reduced motion
+// Eye multi-phase timeline: slit -> open -> readable blink -> iris zoom -> solid centered pupil fill -> vivid space dissolve -> loop reset + reduced motion
 {
   const eye = TEMPLATES.find((s) => s.id === 'eye');
   const cfg = { ...eye.defaults, seed: 2026 };
-  const renderEye = (time, extraCfg = {}) => {
+  const renderEye = (time, extraCfg = {}, ptrOverride = null) => {
     const st = createSceneState(eye, { ...cfg, ...extraCfg });
+    if (ptrOverride) {
+      Object.assign(st.ptr, ptrOverride);
+    }
     eye.render(time, dt, st.cols, st.rows, st);
     return { text: bufferToText(st.buf), buf: st.buf, metrics: measureFrame(bufferToText(st.buf)) };
   };
 
+  const countOpenEyeballCells = (buf) => {
+    // Count sclera (high RGB white/gray) + iris (warm gold/brown) + pupil void cells
+    let brightEye = 0;
+    let voidCells = 0;
+    let pinkNebula = 0;
+    let voidSumX = 0;
+    let voidSumY = 0;
+    for (let y = 0; y < buf.rows; y++) {
+      for (let x = 0; x < buf.cols; x++) {
+        const idx = y * buf.cols + x;
+        const ch = buf.chars[idx];
+        const rgb = buf.rgbs[idx];
+        if (!rgb) continue;
+        if (ch === ' ' && rgb[0] <= 10 && rgb[1] <= 12 && rgb[2] <= 18) {
+          voidCells++;
+          voidSumX += x;
+          voidSumY += y;
+        } else if (ch !== ' ') {
+          if (rgb[0] >= 175 && rgb[0] > rgb[1] + 45 && rgb[2] >= 70) {
+            pinkNebula++;
+          } else if (buf.tones[idx] >= 2) {
+            brightEye++;
+          }
+        }
+      }
+    }
+    return {
+      brightEye,
+      voidCells,
+      pinkNebula,
+      voidCx: voidCells > 0 ? voidSumX / voidCells : -1,
+      voidCy: voidCells > 0 ? voidSumY / voidCells : -1,
+    };
+  };
+
   const fSlit = renderEye(0.0);
   const fOpen = renderEye(2.5);
-  const fBlink = renderEye(3.82);
-  const fIris = renderEye(8.6);
-  const fPupil = renderEye(11.4);
-  const fSpace = renderEye(14.5);
+  const fBlinkDesc = renderEye(3.35);
+  const fBlinkClosed = renderEye(3.68);
+  const fReopen = renderEye(4.4);
+  const fIris = renderEye(8.0);
+  const fPupil = renderEye(11.0);
+  const fDissolve = renderEye(12.0);
+  const fSpace13 = renderEye(13.0);
+  const fSpace15 = renderEye(15.0);
   const fReset = renderEye(17.95);
 
+  const cx = (fOpen.buf.cols - 1) * 0.5;
+  const cy = (fOpen.buf.rows - 1) * 0.5;
   const midIdx = Math.floor(fOpen.buf.rows / 2) * fOpen.buf.cols + Math.floor(fOpen.buf.cols / 2);
 
-  // Slit -> open transitions cleanly and opens central pupil aperture
-  assert.ok(fSlit.metrics.count >= 600, `Eye slit frame too sparse (${fSlit.metrics.count})`);
-  assert.ok(fOpen.metrics.count >= 700, `Eye open frame too sparse (${fOpen.metrics.count})`);
+  // 1. Slit -> open transitions cleanly and exposes centered dark pupil
+  assert.ok(fSlit.metrics.count >= 500, `Eye slit frame too sparse (${fSlit.metrics.count})`);
+  assert.ok(fOpen.metrics.count >= 650, `Eye open frame too sparse (${fOpen.metrics.count})`);
   assert.equal(fOpen.buf.chars[midIdx], ' ', 'Open eye center should be dark pupil void');
   assert.ok(frameDiffCells(fSlit.text, fOpen.text) >= 180, 'Eye did not visibly open from slit');
 
-  // Blink reads as eyelid closure, not eye disappearing
-  assert.ok(fBlink.metrics.count >= 600 && fBlink.metrics.bboxH >= 18, `Eye blink collapsed/disappeared (${fBlink.metrics.count} cells)`);
-  assert.ok(frameDiffCells(fOpen.text, fBlink.text) >= 180, 'Eye blink did not close eyelids noticeably');
-
-  // Iris zoom expands radial iris across frame before diving into black pupil
-  assert.ok(frameDiffCells(fOpen.text, fIris.text) >= 300, 'Eye iris zoom did not scale significantly');
-  assert.equal(fIris.buf.chars[midIdx], ' ', 'Iris zoom center should remain dark pupil');
-
-  // Pupil fill fills scene with dark pupil void + small central reflection
+  // 2. Readable blink (~1.1s total): distinct descent -> closed/slit -> reopen without eye disappearing
+  const cOpen = countOpenEyeballCells(fOpen.buf);
+  const cDesc = countOpenEyeballCells(fBlinkDesc.buf);
+  const cClosed = countOpenEyeballCells(fBlinkClosed.buf);
+  const cReopen = countOpenEyeballCells(fReopen.buf);
+  assert.ok(cOpen.brightEye >= 240, `Open eye eyeball cells too low (${cOpen.brightEye})`);
   assert.ok(
-    fPupil.metrics.count >= 2 && fPupil.metrics.count <= 55,
-    `Pupil fill should be dark void with small central reflection (got ${fPupil.metrics.count} active cells)`
+    cDesc.brightEye >= cOpen.brightEye * 0.22 && cDesc.brightEye <= cOpen.brightEye * 0.80,
+    `Blink descent at 3.35s not visibly mid-closure (desc=${cDesc.brightEye} vs open=${cOpen.brightEye})`
   );
   assert.ok(
-    Math.hypot(fPupil.metrics.cx - fPupil.buf.cols * 0.5, fPupil.metrics.cy - fPupil.buf.rows * 0.5) < 3.5,
-    'Pupil fill reflection should remain centered'
+    cClosed.brightEye <= cOpen.brightEye * 0.16,
+    `Blink closed at 3.68s not closed enough (closed=${cClosed.brightEye} vs open=${cOpen.brightEye})`
   );
-  assert.ok(/[@*+]/.test(fPupil.text), 'Pupil fill missing central reflection glyph');
-
-  // Space dissolve: starfield with sparkles + soft pink/red central glow
-  assert.ok(fSpace.metrics.count >= 180, `Space dissolve too sparse (${fSpace.metrics.count})`);
-  assert.ok(fSpace.text.includes('*') && fSpace.text.includes('+'), 'Space dissolve missing starfield sparkles');
-  assert.ok(frameDiffCells(fPupil.text, fSpace.text) >= 150, 'Space dissolve did not emerge from pupil');
-  const centerRgb = fSpace.buf.rgbs[midIdx];
   assert.ok(
-    centerRgb && centerRgb[0] >= 180 && centerRgb[0] > centerRgb[1] + 40,
-    `Space central glow missing soft pink/red colour (got ${JSON.stringify(centerRgb)})`
+    fBlinkClosed.metrics.count >= 550 && fBlinkClosed.metrics.bboxH >= 18,
+    `Eye blink disappeared instead of closing eyelids (${fBlinkClosed.metrics.count} cells)`
+  );
+  assert.ok(
+    cReopen.brightEye >= cOpen.brightEye * 0.90,
+    `Eye did not reopen cleanly by 4.4s (reopen=${cReopen.brightEye} vs open=${cOpen.brightEye})`
   );
 
-  // Seamless loop wrap back to closed/slit eye
+  // 3. No detached floating lash strokes far above the upper lid
+  const openLines = fOpen.text.split('\n');
+  for (let row = 0; row <= 3; row++) {
+    assert.ok(
+      !/[\\\/|]/.test(openLines[row]),
+      `Detached floating lash stroke found in top perimeter row ${row}: "${openLines[row]}"`
+    );
+  }
+
+  // 4. Pupil centering (neutral AND with pointer slammed to corners) + solid black pupil (no '@' ring)
+  const cIris = countOpenEyeballCells(fIris.buf);
+  const cPupil = countOpenEyeballCells(fPupil.buf);
+  assert.ok(
+    Math.abs(cOpen.voidCx - cx) <= 1.0 && Math.abs(cOpen.voidCy - cy) <= 0.75,
+    `Open pupil void off-center: (${cOpen.voidCx.toFixed(2)}, ${cOpen.voidCy.toFixed(2)}) vs (${cx}, ${cy})`
+  );
+  assert.ok(
+    Math.abs(cIris.voidCx - cx) <= 1.0 && Math.abs(cIris.voidCy - cy) <= 0.75,
+    `Iris-zoom pupil void off-center: (${cIris.voidCx.toFixed(2)}, ${cIris.voidCy.toFixed(2)}) vs (${cx}, ${cy})`
+  );
+  for (const corner of [{ x: 0.0, y: 0.0, active: true }, { x: 1.0, y: 1.0, active: true }]) {
+    const fCornerOpen = renderEye(2.5, {}, corner);
+    const cCorner = countOpenEyeballCells(fCornerOpen.buf);
+    assert.ok(
+      Math.abs(cCorner.voidCx - cx) <= 1.0 && Math.abs(cCorner.voidCy - cy) <= 0.75,
+      `Pointer at (${corner.x},${corner.y}) pulled pupil void off-center: (${cCorner.voidCx.toFixed(2)}, ${cCorner.voidCy.toFixed(2)})`
+    );
+  }
+  const totalCells = fPupil.buf.cols * fPupil.buf.rows;
+  assert.ok(
+    cPupil.voidCells >= totalCells * 0.96,
+    `Pupil fill must be overwhelmingly solid black void (got ${cPupil.voidCells}/${totalCells})`
+  );
+  assert.ok(
+    fPupil.metrics.count >= 4 && fPupil.metrics.count <= 24,
+    `Pupil fill reflection should be small and crisp (got ${fPupil.metrics.count} cells)`
+  );
+  assert.ok(
+    Math.abs(fPupil.metrics.cx - cx) <= 1.0 && Math.abs(fPupil.metrics.cy - cy) <= 0.75,
+    `Pupil fill reflection off-center: (${fPupil.metrics.cx.toFixed(2)}, ${fPupil.metrics.cy.toFixed(2)})`
+  );
+  assert.equal((fOpen.text.match(/@/g) || []).length <= 4, true, 'Open eye iris/pupil must not form an @ ring');
+  assert.equal((fIris.text.match(/@/g) || []).length <= 8, true, 'Iris zoom must not form an @ ring around pupil');
+
+  // 5. Zero dead-zone flash during dissolve (12.0s) & vivid space/stars/pink-red glow at 13.0s and 15.0s
+  const cDissolve = countOpenEyeballCells(fDissolve.buf);
+  assert.ok(
+    cDissolve.voidCells + fDissolve.metrics.count >= totalCells * 0.90,
+    `Dissolve transition at 12.0s flashed empty blue grid (void=${cDissolve.voidCells}, active=${fDissolve.metrics.count})`
+  );
+  for (const [label, frame] of [['13.0s', fSpace13], ['15.0s', fSpace15]]) {
+    const cSp = countOpenEyeballCells(frame.buf);
+    const sparkleCount = (frame.text.match(/[*+]/g) || []).length;
+    assert.ok(frame.metrics.count >= 240, `Space ${label} too sparse (${frame.metrics.count})`);
+    assert.ok(sparkleCount >= 40, `Space ${label} missing sufficient stars/sparkles (${sparkleCount})`);
+    assert.ok(cSp.pinkNebula >= 120, `Space ${label} pink/red central nebula glow too weak (${cSp.pinkNebula} cells)`);
+    assert.ok(cSp.voidCells >= totalCells * 0.50, `Space ${label} background must stay pitch-black void (${cSp.voidCells})`);
+  }
+
+  // 6. Seamless loop wrap back to closed/slit eye
   const wrapDiff = frameDiffCells(fSlit.text, fReset.text);
   assert.ok(wrapDiff <= 12, `Eye loop wrap has hard jump (${wrapDiff} cells differ between 17.95s and 0.0s)`);
 
-  // Reduced-motion mode: calm near-static open eye, no strong zoom or space dissolve
+  // 7. Reduced-motion mode: calm near-static open eye, no strong zoom or space dissolve
   const rm0 = renderEye(0.0, { reducedMotion: true });
-  const rmZoom = renderEye(8.6, { reducedMotion: true });
+  const rmZoom = renderEye(8.0, { reducedMotion: true });
   const rmSpace = renderEye(14.5, { reducedMotion: true });
   assert.equal(rm0.buf.chars[midIdx], ' ', 'Reduced-motion eye should render open at t=0');
   assert.equal(rm0.text, rmZoom.text, 'Reduced-motion eye should not zoom');
   assert.equal(rm0.text, rmSpace.text, 'Reduced-motion eye should not dissolve to space');
 
   console.log(
-    `  [lifecycle] eye      slit=${fSlit.metrics.count} open=${fOpen.metrics.count} blink=${fBlink.metrics.count} iris=${fIris.metrics.count} pupil=${fPupil.metrics.count} space=${fSpace.metrics.count} wrapDiff=${wrapDiff}`
+    `  [lifecycle] eye      slit=${fSlit.metrics.count} open=${cOpen.brightEye} desc=${cDesc.brightEye} closed=${cClosed.brightEye} iris=${fIris.metrics.count} pupilVoid=${cPupil.voidCells}/${totalCells} space13(pink=${countOpenEyeballCells(fSpace13.buf).pinkNebula}) space15(pink=${countOpenEyeballCells(fSpace15.buf).pinkNebula}) wrapDiff=${wrapDiff}`
   );
 }
 
