@@ -63,8 +63,12 @@ export function mountPreview(container, scene, initialConfig) {
   let paused = false;
   let destroyed = false;
   let rafId = 0;
-  let lastTs = 0;
-  let acc = 0;
+  let watchdogId = 0;
+  let clockOrigin = 0;
+  let pausedAt = 0;
+  let hiddenAt = 0;
+  let lastPaintNow = 0;
+  let lastSimPainted = 0;
   let cellW = 7;
   let cellH = 14;
   let fontSize = 12;
@@ -101,27 +105,33 @@ export function mountPreview(container, scene, initialConfig) {
     const cssW = cols * cellW;
     const cssH = rows * cellH;
 
-    ctx.fillStyle = '#0b1220';
-    ctx.fillRect(0, 0, cssW, cssH);
+    const solidBgRgb = scene.useCellRgb && state.buf.bgRgb ? state.buf.bgRgb : null;
+    if (solidBgRgb) {
+      ctx.fillStyle = theme.mode === 'mono' ? '#04060c' : `rgb(${solidBgRgb[0]},${solidBgRgb[1]},${solidBgRgb[2]})`;
+      ctx.fillRect(0, 0, cssW, cssH);
+    } else {
+      ctx.fillStyle = '#0b1220';
+      ctx.fillRect(0, 0, cssW, cssH);
 
-    // Faint architectural cell grid inside preview scene
-    ctx.save();
-    ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.strokeStyle = 'rgba(165, 208, 255, 0.04)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    for (let c = 0; c <= cols; c += 2) {
-      const x = Math.round(c * cellW * dpr) + 0.5;
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, canvas.height);
+      // Faint architectural cell grid inside preview scene
+      ctx.save();
+      ctx.setTransform(1, 0, 0, 1, 0, 0);
+      ctx.strokeStyle = 'rgba(165, 208, 255, 0.04)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let c = 0; c <= cols; c += 2) {
+        const x = Math.round(c * cellW * dpr) + 0.5;
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, canvas.height);
+      }
+      for (let r = 0; r <= rows; r += 2) {
+        const y = Math.round(r * cellH * dpr) + 0.5;
+        ctx.moveTo(0, y);
+        ctx.lineTo(canvas.width, y);
+      }
+      ctx.stroke();
+      ctx.restore();
     }
-    for (let r = 0; r <= rows; r += 2) {
-      const y = Math.round(r * cellH * dpr) + 0.5;
-      ctx.moveTo(0, y);
-      ctx.lineTo(canvas.width, y);
-    }
-    ctx.stroke();
-    ctx.restore();
 
     if (rgbs) {
       if (scene.useCellRgb) {
@@ -134,14 +144,21 @@ export function mountPreview(container, scene, initialConfig) {
             if (!rgb) continue;
             const ch = chars[idx];
             if (ch === ' ') {
-              ctx.fillStyle =
-                theme.mode === 'mono'
-                  ? 'rgb(4,6,12)'
-                  : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
-              ctx.fillRect(c * cellW, top, cellW + 0.6, cellH + 0.6);
-            } else if (theme.mode !== 'mono' && tones[idx] >= 2) {
-              ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${tones[idx] === 3 ? 0.14 : 0.08})`;
-              ctx.fillRect(c * cellW + 0.4, top + 0.6, Math.max(2, cellW - 0.8), Math.max(2, cellH - 1.2));
+              if (!solidBgRgb) {
+                ctx.fillStyle =
+                  theme.mode === 'mono'
+                    ? 'rgb(4,6,12)'
+                    : `rgb(${rgb[0]},${rgb[1]},${rgb[2]})`;
+                ctx.fillRect(c * cellW - 0.5, top - 0.5, cellW + 1.2, cellH + 1.2);
+              }
+            } else if (theme.mode !== 'mono') {
+              const alpha = solidBgRgb
+                ? (tones[idx] === 3 ? 0.28 : tones[idx] === 2 ? 0.18 : tones[idx] === 1 ? 0.09 : 0)
+                : (tones[idx] === 3 ? 0.14 : tones[idx] === 2 ? 0.08 : 0);
+              if (alpha > 0) {
+                ctx.fillStyle = `rgba(${rgb[0]},${rgb[1]},${rgb[2]},${alpha})`;
+                ctx.fillRect(c * cellW + 0.3, top + 0.4, Math.max(2, cellW - 0.6), Math.max(2, cellH - 0.8));
+              }
             }
           }
         }
@@ -209,36 +226,56 @@ export function mountPreview(container, scene, initialConfig) {
     }
   }
 
+  function isCanvasVisible() {
+    if (document.hidden) return false;
+    const rect = canvas.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
   function stepAndDraw(dt) {
     scene.render(simTime, dt, state.cols, state.rows, state);
     paintBuffer();
   }
 
-  function loop(ts) {
+  function syncWallClock(now) {
+    if (!clockOrigin) {
+      if (!isCanvasVisible()) return;
+      // Anchor simTime = 0 strictly at the first visible painted Ready frame
+      clockOrigin = now;
+      lastPaintNow = now;
+      lastSimPainted = 0;
+      simTime = 0;
+      return;
+    }
+    const nextSim = Math.max(0, (now - clockOrigin) / 1000);
+    const realDt = Math.max(0, nextSim - lastSimPainted);
+    if (realDt < fixedDt * 0.92) return;
+    simTime = nextSim;
+    lastSimPainted = nextSim;
+    lastPaintNow = now;
+    stepAndDraw(Math.min(0.1, realDt));
+  }
+
+  function loop() {
     if (destroyed) return;
     rafId = window.requestAnimationFrame(loop);
+    if (paused || document.hidden) return;
+    syncWallClock(performance.now());
+  }
 
-    if (paused || document.hidden) {
-      lastTs = ts;
-      return;
+  function onVisibilityChange() {
+    const now = performance.now();
+    if (document.hidden) {
+      if (!hiddenAt && clockOrigin && !paused) {
+        hiddenAt = now;
+      }
+    } else if (hiddenAt) {
+      if (clockOrigin && !paused) {
+        clockOrigin += now - hiddenAt;
+      }
+      hiddenAt = 0;
+      lastPaintNow = now;
     }
-
-    if (lastTs === 0) {
-      lastTs = ts;
-      return;
-    }
-
-    const rawDelta = Math.max(0, (ts - lastTs) / 1000);
-    lastTs = ts;
-    acc += rawDelta;
-
-    if (acc < fixedDt) return;
-    // Keep simTime locked to active wall-clock playback (capped at 1.5s against OS sleep)
-    // while keeping physicsDt bounded so springs never overshoot on slow frames or screenshots.
-    const elapsed = Math.min(1.5, acc);
-    acc = 0;
-    simTime += elapsed;
-    stepAndDraw(Math.min(0.1, elapsed));
   }
 
   function updatePointer(clientX, clientY) {
@@ -287,6 +324,7 @@ export function mountPreview(container, scene, initialConfig) {
   canvas.addEventListener('pointerup', onPointerUp, { passive: true });
   canvas.addEventListener('pointerleave', onPointerLeave, { passive: true });
   window.addEventListener('resize', onResize, { passive: true });
+  document.addEventListener('visibilitychange', onVisibilityChange);
 
   resizeCanvas();
   scene.render(0, fixedDt, state.cols, state.rows, state);
@@ -295,6 +333,14 @@ export function mountPreview(container, scene, initialConfig) {
 
   if (!reduceMotionQuery.matches) {
     rafId = window.requestAnimationFrame(loop);
+    // Watchdog ensures active wall-clock progression even if rAF is throttled in an occluded/automated window
+    watchdogId = window.setInterval(() => {
+      if (destroyed || paused || document.hidden) return;
+      const now = performance.now();
+      if (!clockOrigin || now - lastPaintNow >= 220) {
+        syncWallClock(now);
+      }
+    }, 250);
   }
 
   return {
@@ -307,8 +353,11 @@ export function mountPreview(container, scene, initialConfig) {
       if (sizeChanged || seedChanged || imageRebaked) {
         state = createSceneState(scene, config);
         simTime = 0;
-        lastTs = 0;
-        acc = 0;
+        clockOrigin = 0;
+        pausedAt = 0;
+        hiddenAt = 0;
+        lastPaintNow = 0;
+        lastSimPainted = 0;
         resizeCanvas();
       } else {
         const charsetObj = CHARSETS[config.charset] || CHARSETS.classic;
@@ -324,14 +373,28 @@ export function mountPreview(container, scene, initialConfig) {
       paintBuffer();
     },
     togglePause() {
+      const now = performance.now();
       paused = !paused;
+      if (paused) {
+        pausedAt = now;
+      } else {
+        if (pausedAt && clockOrigin) {
+          clockOrigin += now - pausedAt;
+        }
+        pausedAt = 0;
+        hiddenAt = 0;
+        lastPaintNow = now;
+      }
       return paused;
     },
     restart() {
       state = createSceneState(scene, config);
       simTime = 0;
-      lastTs = 0;
-      acc = 0;
+      clockOrigin = 0;
+      pausedAt = 0;
+      hiddenAt = 0;
+      lastPaintNow = 0;
+      lastSimPainted = 0;
       paused = false;
       resizeCanvas();
       scene.render(0, fixedDt, state.cols, state.rows, state);
@@ -343,11 +406,13 @@ export function mountPreview(container, scene, initialConfig) {
     destroy() {
       destroyed = true;
       if (rafId) window.cancelAnimationFrame(rafId);
+      if (watchdogId) window.clearInterval(watchdogId);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
       canvas.removeEventListener('pointerup', onPointerUp);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('resize', onResize);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       canvas.remove();
     },
   };

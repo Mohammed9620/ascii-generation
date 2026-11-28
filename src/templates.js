@@ -553,6 +553,7 @@ export const TEMPLATES = [
     render(t, dt, cols, rows, state) {
       const buf = state.buf;
       clearBuffer(buf);
+      buf.bgRgb = null;
 
       const lerpRgb = (a, b, f) => {
         const k = clamp(f, 0, 1);
@@ -582,10 +583,10 @@ export const TEMPLATES = [
           irisGold: [236, 154, 52],
           irisCore: [252, 188, 88],
           pupilVoid: [4, 6, 12],
-          glint: [248, 252, 255],
-          nebulaCore: [255, 138, 178],
-          nebulaMid: [242, 76, 128],
-          nebulaOuter: [176, 48, 98],
+          glint: [250, 252, 255],
+          nebulaCore: [255, 146, 192],
+          nebulaMid: [248, 82, 138],
+          nebulaOuter: [196, 54, 112],
         },
         amber: {
           skinDark: [84, 54, 38],
@@ -601,9 +602,9 @@ export const TEMPLATES = [
           irisCore: [255, 214, 96],
           pupilVoid: [4, 6, 12],
           glint: [255, 250, 238],
-          nebulaCore: [255, 144, 138],
-          nebulaMid: [242, 78, 106],
-          nebulaOuter: [172, 46, 78],
+          nebulaCore: [255, 152, 146],
+          nebulaMid: [248, 84, 114],
+          nebulaOuter: [188, 52, 86],
         },
         matrix: {
           skinDark: [56, 68, 62],
@@ -619,9 +620,9 @@ export const TEMPLATES = [
           irisCore: [182, 252, 204],
           pupilVoid: [4, 6, 12],
           glint: [238, 255, 244],
-          nebulaCore: [255, 134, 174],
-          nebulaMid: [226, 72, 124],
-          nebulaOuter: [152, 48, 94],
+          nebulaCore: [255, 144, 186],
+          nebulaMid: [236, 78, 132],
+          nebulaOuter: [174, 52, 104],
         },
         rose: {
           skinDark: [82, 54, 60],
@@ -637,9 +638,9 @@ export const TEMPLATES = [
           irisCore: [255, 178, 198],
           pupilVoid: [4, 6, 12],
           glint: [255, 246, 250],
-          nebulaCore: [255, 148, 184],
-          nebulaMid: [244, 76, 124],
-          nebulaOuter: [176, 44, 92],
+          nebulaCore: [255, 154, 192],
+          nebulaMid: [250, 82, 134],
+          nebulaOuter: [192, 48, 102],
         },
         ice: {
           skinDark: [66, 74, 88],
@@ -655,9 +656,9 @@ export const TEMPLATES = [
           irisCore: [212, 244, 255],
           pupilVoid: [4, 6, 12],
           glint: [248, 252, 255],
-          nebulaCore: [255, 144, 186],
-          nebulaMid: [234, 84, 142],
-          nebulaOuter: [162, 54, 108],
+          nebulaCore: [255, 150, 194],
+          nebulaMid: [242, 88, 148],
+          nebulaOuter: [182, 58, 118],
         },
       };
       const pal = palettes[state.color] || palettes.neon;
@@ -676,7 +677,7 @@ export const TEMPLATES = [
             twist: (rng.next() - 0.5) * 2.2,
           });
         }
-        const starCount = Math.max(88, Math.floor((cols * rows) / 16));
+        const starCount = Math.max(96, Math.floor((cols * rows) / 14));
         state.stars = [];
         for (let i = 0; i < starCount; i++) {
           state.stars.push({
@@ -685,7 +686,7 @@ export const TEMPLATES = [
             depth: 0.35 + rng.next() * 0.95,
             phase: rng.next() * Math.PI * 2,
             freq: 2.0 + rng.next() * 4.5,
-            appear: rng.next() * 0.78,
+            appear: rng.next() * 0.72,
             tint: rng.next(),
             sparkle: rng.next(),
           });
@@ -704,7 +705,7 @@ export const TEMPLATES = [
         ptr.burst = 0;
       }
       if (state.manualBlink > 0) {
-        state.manualBlink = Math.max(0, state.manualBlink - dt * 1.8);
+        state.manualBlink = Math.max(0, state.manualBlink - dt * 1.6);
       }
 
       const effT = t * state.speed;
@@ -723,29 +724,29 @@ export const TEMPLATES = [
         spaceAlpha = 0.0;
         eyeAlpha = 1.0;
       } else {
-        // 0.0-0.55s narrow slit -> 0.55-2.05s open -> 3.15-4.25s readable 1.10s blink (descent/hold/reopen) -> reset at 16.0s
-        if (cycle < 0.55) {
+        // 0.0-0.35s narrow slit -> 0.35-2.20s smooth open -> 3.10-4.45s readable 1.35s blink (0.60s descent / 0.30s closed / 0.45s reopen)
+        if (cycle < 0.35) {
           openness = 0.07;
-        } else if (cycle < 2.05) {
-          openness = 0.07 + 0.93 * smoothstep(0.55, 2.05, cycle);
+        } else if (cycle < 2.20) {
+          openness = 0.07 + 0.93 * smoothstep(0.35, 2.20, cycle);
         } else if (cycle < 16.0) {
           openness = 1.0;
-          if (cycle >= 3.15 && cycle < 3.55) {
-            openness = 1.0 - 0.95 * smoothstep(3.15, 3.55, cycle);
-          } else if (cycle >= 3.55 && cycle < 3.80) {
+          if (cycle >= 3.10 && cycle < 3.70) {
+            openness = 1.0 - 0.95 * smoothstep(3.10, 3.70, cycle);
+          } else if (cycle >= 3.70 && cycle < 4.00) {
             openness = 0.05;
-          } else if (cycle >= 3.80 && cycle <= 4.25) {
-            openness = 0.05 + 0.95 * smoothstep(3.80, 4.25, cycle);
+          } else if (cycle >= 4.00 && cycle <= 4.45) {
+            openness = 0.05 + 0.95 * smoothstep(4.00, 4.45, cycle);
           }
         } else {
           openness = 0.07;
         }
 
-        // 5.8-10.6s continuous exponential zoom: full eye -> iris fill (~8s) -> solid black pupil fill (10.6-11.6s)
-        if (cycle < 5.8) {
+        // 5.6-10.4s continuous exponential zoom: full eye -> iris fill (~8s) -> solid black pupil fill (10.4-11.4s)
+        if (cycle < 5.6) {
           zoom = 1.0;
-        } else if (cycle < 10.6) {
-          const zp = smoothstep(5.8, 10.6, cycle);
+        } else if (cycle < 10.4) {
+          const zp = smoothstep(5.6, 10.4, cycle);
           zoom = Math.pow(9.2, Math.pow(zp, 1.10));
         } else if (cycle < 16.4) {
           zoom = 9.2;
@@ -753,19 +754,19 @@ export const TEMPLATES = [
           zoom = 1.0;
         }
 
-        // 11.6-12.6s dissolve into space -> 12.6-16.0s full vivid space/stars/pink-red glow -> 16.0-17.85s clean fade/reset
-        if (cycle < 11.6) {
+        // 11.4-12.35s dissolve into pitch-black space -> 12.35-16.0s vivid starfield & pink/red glow -> 16.0-17.85s seamless fade/reset
+        if (cycle < 11.4) {
           spaceMix = 0.0;
           spaceAlpha = 0.0;
           eyeAlpha = 1.0;
         } else if (cycle < 16.0) {
-          spaceMix = smoothstep(11.6, 12.6, cycle);
+          spaceMix = smoothstep(11.4, 12.35, cycle);
           spaceAlpha = spaceMix;
-          eyeAlpha = 1.0 - smoothstep(11.6, 12.35, cycle);
+          eyeAlpha = 1.0 - smoothstep(11.4, 12.15, cycle);
         } else {
           spaceMix = 1.0;
           spaceAlpha = 1.0 - smoothstep(16.0, 17.0, cycle);
-          eyeAlpha = smoothstep(16.6, 17.85, cycle);
+          eyeAlpha = smoothstep(16.65, 17.85, cycle);
         }
       }
 
@@ -774,7 +775,7 @@ export const TEMPLATES = [
         openness = Math.min(openness, mbOpen);
       }
 
-      // Pointer moves ONLY the specular highlight by a tight micro-offset and decays back to center when idle
+      // Pointer shifts ONLY the small specular highlight within tight bounds and decays smoothly back to center
       if (ptr && ptr.active) {
         if (Math.hypot(ptr.x - state.lastPtrX, ptr.y - state.lastPtrY) > 0.002) {
           state.ptrActivity = 1.0;
@@ -786,9 +787,9 @@ export const TEMPLATES = [
       } else {
         state.ptrActivity = Math.max(0, state.ptrActivity - dt * 2.5);
       }
-      const zoomDamp = 1.0 - smoothstep(1.6, 3.2, zoom);
-      const targetHx = ptr ? clamp((ptr.x - 0.5) * 0.072, -0.036, 0.036) * state.ptrActivity * zoomDamp : 0;
-      const targetHy = ptr ? clamp((ptr.y - 0.5) * 0.052, -0.026, 0.026) * state.ptrActivity * zoomDamp : 0;
+      const zoomDamp = 1.0 - smoothstep(1.15, 1.9, zoom);
+      const targetHx = ptr ? clamp((ptr.x - 0.5) * 0.064, -0.032, 0.032) * state.ptrActivity * zoomDamp : 0;
+      const targetHy = ptr ? clamp((ptr.y - 0.5) * 0.048, -0.024, 0.024) * state.ptrActivity * zoomDamp : 0;
       const ptrLerp = t === 0 ? 1 : Math.min(1, dt * 8);
       state.hlOffX += (targetHx - state.hlOffX) * ptrLerp;
       state.hlOffY += (targetHy - state.hlOffY) * ptrLerp;
@@ -798,16 +799,18 @@ export const TEMPLATES = [
       const baseScale = Math.max(6.5, rows * 0.48);
       const eyeRx = 1.18;
       const irisR = 0.52;
-      const pupilBreath = state.reducedMotion ? 0 : 0.03 * Math.sin(effT * 1.4) * (1 - smoothstep(5.5, 8.8, cycle));
-      const pupilR = 0.235 * (1.0 + pupilBreath);
+      const pupilBreath = state.reducedMotion ? 0 : 0.025 * Math.sin(effT * 1.4) * (1 - smoothstep(5.2, 8.2, cycle));
+      const pupilR = 0.24 * (1.0 + pupilBreath);
 
-      const centerPull = smoothstep(2.0, 5.8, zoom);
-      const hlCenterX = (-0.085 + state.hlOffX) * (1.0 - centerPull);
-      const hlCenterY = (-0.075 + state.hlOffY) * (1.0 - centerPull);
-      const hlRadius = 0.044 * (1.0 - centerPull) + (0.115 / zoom) * centerPull;
+      // Lock single small reflection tightly to scene center early during zoom (centered at 8s iris zoom AND 11s pupil fill)
+      const centerPull = smoothstep(1.05, 1.95, zoom);
+      const hlCenterX = (-0.045 + state.hlOffX) * (1.0 - centerPull);
+      const hlCenterY = (-0.038 + state.hlOffY) * (1.0 - centerPull);
+      const hlRadius = 0.048 * (1.0 - centerPull) + (0.115 / zoom) * centerPull;
 
-      // Always keep deep black pupil/space void during pupil-fill and dissolve (eliminates dead-zone grid flash)
+      // Pitch-black full-canvas background during pupil-fill and cosmic space (0% slate-blue grid bleed!)
       if (zoom > 4.5 || spaceAlpha > 0.01) {
+        buf.bgRgb = pal.pupilVoid;
         for (let y = 0; y < rows; y++) {
           for (let x = 0; x < cols; x++) {
             putCell(buf, x, y, ' ', 0, pal.pupilVoid);
@@ -815,17 +818,16 @@ export const TEMPLATES = [
         }
       }
 
-      // Pass 1: Space starfield, bright sparkles, and vivid soft pink/red central nebula glow
+      // Pass 1: Deep cosmic starfield, bright sparkles, and vivid soft pink/red central nebula glow
       if (spaceAlpha > 0.01) {
-        const nebR = 0.13 + 0.56 * spaceMix;
+        const nebR = 0.14 + 0.62 * spaceMix;
         const nebPulse = 1.0 + 0.05 * Math.sin(effT * 1.9);
-        const coreCol = lerpRgb(pal.glint, pal.nebulaCore, smoothstep(0.0, 0.55, spaceMix));
+        const coreCol = lerpRgb(pal.glint, pal.nebulaCore, smoothstep(0.0, 0.50, spaceMix));
 
-        // Background stars drawn first so dim stars never punch holes in the glowing nebula
-        const spaceElapsed = Math.max(0, cycle - 11.6);
+        const spaceElapsed = Math.max(0, cycle - 11.4);
         for (let i = 0; i < state.stars.length; i++) {
           const st = state.stars[i];
-          const vis = smoothstep(st.appear * 0.65, st.appear * 0.65 + 0.25, spaceMix) * spaceAlpha;
+          const vis = smoothstep(st.appear * 0.60, st.appear * 0.60 + 0.22, spaceMix) * spaceAlpha;
           if (vis < 0.10) continue;
           const rNow = posMod(st.rad + spaceElapsed * 0.075 * st.depth, 1.78) + 0.06;
           const aNow = st.ang + spaceElapsed * 0.04 * (st.depth - 0.5);
@@ -833,18 +835,18 @@ export const TEMPLATES = [
           const sy = cy + Math.sin(aNow) * rNow * baseScale;
           const tw = 0.5 + 0.5 * Math.sin(effT * st.freq + st.phase);
           const baseCol =
-            st.tint > 0.72 ? [255, 206, 236] : st.tint > 0.38 ? [220, 240, 255] : [255, 244, 214];
-          const col = scaleRgb(baseCol, clamp(vis * (0.58 + 0.42 * tw), 0.25, 1.0));
-          if (st.sparkle > 0.66 && tw > 0.54 && vis > 0.35) {
+            st.tint > 0.70 ? [255, 212, 240] : st.tint > 0.35 ? [228, 244, 255] : [255, 248, 224];
+          const col = scaleRgb(baseCol, clamp(vis * (0.68 + 0.32 * tw), 0.32, 1.0));
+          if (st.sparkle > 0.58 && tw > 0.46 && vis > 0.32) {
             putCell(buf, sx, sy, '*', 3, col);
-            if (tw > 0.78) {
-              const armCol = scaleRgb(baseCol, vis * 0.72);
+            if (tw > 0.72) {
+              const armCol = scaleRgb(baseCol, vis * 0.80);
               putCell(buf, sx - 1, sy, '-', 1, armCol);
               putCell(buf, sx + 1, sy, '-', 1, armCol);
             }
-          } else if (tw > 0.44 && vis > 0.26) {
+          } else if (tw > 0.38 && vis > 0.24) {
             putCell(buf, sx, sy, '+', 2, col);
-          } else if (tw > 0.22) {
+          } else if (tw > 0.18) {
             putCell(buf, sx, sy, '.', 1, col);
           } else {
             putCell(buf, sx, sy, ',', 0, col);
@@ -863,27 +865,27 @@ export const TEMPLATES = [
               0.055 * Math.cos(ang * 5.0 - effT * 0.9) +
               0.04 * Math.sin(d * 8.0 - effT * 1.6);
             const dn = d / Math.max(0.08, nebR * (nebPulse + wisp));
-            if (dn < 1.25) {
-              const g = clamp(1.0 - dn / 1.25, 0, 1);
-              const gPow = Math.pow(g, 1.28) * spaceAlpha;
+            if (dn < 1.26) {
+              const g = clamp(1.0 - dn / 1.26, 0, 1);
+              const gPow = Math.pow(g, 1.20) * spaceAlpha;
               if (gPow > 0.06) {
                 let rgb;
                 let ch;
                 let tone;
-                if (dn < 0.34) {
-                  rgb = scaleRgb(coreCol, 0.84 + 0.16 * gPow);
-                  ch = gPow > 0.65 ? '@' : gPow > 0.40 ? '*' : '+';
+                if (dn < 0.36) {
+                  rgb = scaleRgb(coreCol, 0.88 + 0.12 * gPow);
+                  ch = gPow > 0.62 ? '@' : gPow > 0.38 ? '*' : '+';
                   tone = 3;
-                } else if (dn < 0.72) {
-                  const m = (dn - 0.34) / 0.38;
-                  rgb = scaleRgb(lerpRgb(coreCol, pal.nebulaMid, m), 0.72 + 0.28 * gPow);
-                  const sh = clamp(0.28 + gPow * 0.64 + 0.05 * Math.sin(ang * 6.0 - effT * 2.0), 0.18, 0.90);
+                } else if (dn < 0.76) {
+                  const m = (dn - 0.36) / 0.40;
+                  rgb = scaleRgb(lerpRgb(coreCol, pal.nebulaMid, m), 0.78 + 0.22 * gPow);
+                  const sh = clamp(0.32 + gPow * 0.60 + 0.05 * Math.sin(ang * 6.0 - effT * 2.0), 0.20, 0.88);
                   ch = rampChar(state.charset, sh);
                   tone = 2;
                 } else {
-                  const m = (dn - 0.72) / 0.53;
-                  rgb = scaleRgb(lerpRgb(pal.nebulaMid, pal.nebulaOuter, m), 0.62 + 0.38 * gPow);
-                  ch = gPow > 0.18 ? '+' : gPow > 0.10 ? ':' : '.';
+                  const m = (dn - 0.76) / 0.50;
+                  rgb = scaleRgb(lerpRgb(pal.nebulaMid, pal.nebulaOuter, m), 0.68 + 0.32 * gPow);
+                  ch = gPow > 0.16 ? '+' : gPow > 0.09 ? ':' : '.';
                   tone = 1;
                 }
                 putCell(buf, x, y, ch, tone, rgb);
@@ -892,14 +894,14 @@ export const TEMPLATES = [
           }
         }
 
-        // Bright foreground sparkles twinkling cleanly over space & nebula
+        // Bright foreground sparkles twinkling over space & nebula
         for (let i = 0; i < state.stars.length; i++) {
           const st = state.stars[i];
-          if (st.sparkle <= 0.76) continue;
-          const vis = smoothstep(st.appear * 0.65, st.appear * 0.65 + 0.25, spaceMix) * spaceAlpha;
-          if (vis < 0.42) continue;
+          if (st.sparkle <= 0.70) continue;
+          const vis = smoothstep(st.appear * 0.60, st.appear * 0.60 + 0.22, spaceMix) * spaceAlpha;
+          if (vis < 0.38) continue;
           const tw = 0.5 + 0.5 * Math.sin(effT * st.freq + st.phase);
-          if (tw <= 0.70) continue;
+          if (tw <= 0.64) continue;
           const rNow = posMod(st.rad + spaceElapsed * 0.075 * st.depth, 1.78) + 0.06;
           const aNow = st.ang + spaceElapsed * 0.04 * (st.depth - 0.5);
           const sx = cx + (Math.cos(aNow) * rNow * baseScale) / ASPECT;
@@ -908,64 +910,78 @@ export const TEMPLATES = [
         }
       }
 
-      // Pass 2: Procedural anatomical eye (slit -> open -> readable blink -> iris zoom -> solid centered pupil fill)
+      // Pass 2: Procedural anatomical eye (gap-free attached eyelids, centered solid pupil, single centered reflection)
       if (eyeAlpha <= 0.02) return;
 
-      const pixelStepY = 1.0 / (baseScale * zoom);
-      const irisBlendFade = 1.0 - smoothstep(11.6, 12.35, cycle);
-      const rimZoomFade = 1.0 - smoothstep(1.9, 3.2, zoom);
+      const irisBlendFade = 1.0 - smoothstep(11.4, 12.15, cycle);
+      const rimZoomFade = 1.0 - smoothstep(1.85, 3.1, zoom);
 
-      for (let y = 0; y < rows; y++) {
-        const vy = (y - cy) / baseScale;
-        const ey = vy / zoom;
-        for (let x = 0; x < cols; x++) {
-          const vx = ((x - cx) * ASPECT) / baseScale;
-          const ex = vx / zoom;
+      for (let x = 0; x < cols; x++) {
+        const vx = ((x - cx) * ASPECT) / baseScale;
+        const ex = vx / zoom;
+        const u = ex / eyeRx;
+        const absU = Math.abs(u);
+        const inHoriz = absU < 1.0;
 
-          const u = ex / eyeRx;
-          const absU = Math.abs(u);
-          const inHoriz = absU < 1.0;
+        let yTop = 0.0;
+        let yBot = 0.0;
+        let topRimY = -999;
+        let botRimY = -999;
+        if (inHoriz) {
+          const archBase = Math.max(0, 1.0 - u * u);
+          const upperCurve = Math.pow(archBase, 0.72) * (0.64 - 0.03 * u);
+          const lowerCurve = Math.pow(archBase, 0.80) * (0.50 + 0.02 * u);
+          const closeLine = 0.11 * archBase;
+          yTop = closeLine - (closeLine + upperCurve) * openness;
+          yBot = closeLine + (lowerCurve - closeLine) * openness;
+          topRimY = Math.floor(cy + yTop * baseScale * zoom + 0.5);
+          botRimY = Math.floor(cy + yBot * baseScale * zoom + 0.5);
+        }
 
-          let yTop = 0.0;
-          let yBot = 0.0;
-          let archBase = 0.0;
-          if (inHoriz) {
-            archBase = Math.max(0, 1.0 - u * u);
-            const upperCurve = Math.pow(archBase, 0.78) * (0.64 - 0.04 * u);
-            const lowerCurve = Math.pow(archBase, 0.85) * (0.50 + 0.03 * u);
-            const closeLine = 0.12 * archBase;
-            yTop = closeLine - (closeLine + upperCurve) * openness;
-            yBot = closeLine + (lowerCurve - closeLine) * openness;
+        for (let y = 0; y < rows; y++) {
+          const vy = (y - cy) / baseScale;
+          const ey = vy / zoom;
+
+          // Continuous exact-row attached upper & lower eyelid rims (zero blank-row gap, zero detached bars)
+          if (inHoriz && rimZoomFade > 0.02 && (y === topRimY || (y === botRimY && botRimY > topRimY))) {
+            const isTop = y === topRimY;
+            const cornerTaper = 1.0 - 0.35 * smoothstep(0.84, 1.0, absU);
+            const rimAlpha = eyeAlpha * rimZoomFade * cornerTaper;
+            const ch = isTop
+              ? (openness < 0.16 ? '=' : absU > 0.78 ? '-' : '=')
+              : (openness < 0.16 ? '-' : absU > 0.76 ? '-' : '_');
+            const rimCol = isTop ? pal.lidRim : pal.skinDark;
+            putCell(buf, x, y, ch, 1, scaleRgb(rimCol, rimAlpha * (isTop ? 1.35 : 1.15)));
+            continue;
           }
 
-          const insideOpen = inHoriz && ey > yTop && ey < yBot;
+          const insideOpen = inHoriz && y > topRimY && y < botRimY;
 
           if (insideOpen) {
-            // Pupil and iris remain strictly centered on (0, 0)
             const dx = ex;
             const dy = ey;
             const r = Math.hypot(dx, dy);
             const ang = Math.atan2(dy, dx);
 
-            const lidDistTop = ey - yTop;
-            const lidDistBot = yBot - ey;
-            const lidShadowTop = 0.56 + 0.44 * smoothstep(0.0, 0.20, lidDistTop);
-            const lidShadowBot = 0.72 + 0.28 * smoothstep(0.0, 0.10, lidDistBot);
+            const lidDistTop = Math.max(0, ey - yTop);
+            const lidDistBot = Math.max(0, yBot - ey);
+            const lidShadowTop = 0.58 + 0.42 * smoothstep(0.0, 0.20, lidDistTop);
+            const lidShadowBot = 0.74 + 0.26 * smoothstep(0.0, 0.10, lidDistBot);
             const lidShadow = lidShadowTop * lidShadowBot;
 
-            // Specular highlight / small centered pupil-fill reflection
+            // Single centered reflection cluster
             const dh1 = Math.hypot(dx - hlCenterX, dy - hlCenterY);
             if (dh1 <= hlRadius) {
               const normH = 1.0 - dh1 / Math.max(0.001, hlRadius);
               const hAlpha = eyeAlpha * (centerPull > 0.5 ? irisBlendFade : 1.0);
               if (hAlpha > 0.08) {
                 const ch = normH > 0.52 ? '@' : normH > 0.24 ? '*' : normH > 0.10 ? '+' : '.';
-                putCell(buf, x, y, ch, normH > 0.22 ? 3 : 2, scaleRgb(pal.glint, hAlpha * (0.60 + 0.40 * normH)));
+                putCell(buf, x, y, ch, normH > 0.22 ? 3 : 2, scaleRgb(pal.glint, hAlpha * (0.65 + 0.35 * normH)));
               }
               continue;
             }
 
-            // Solid centered pitch-black pupil void (no '@' ring)
+            // Solid centered pitch-black pupil void (zero dotted texture, zero '@' ring)
             if (r <= pupilR) {
               if (spaceAlpha < 0.02) {
                 putCell(buf, x, y, ' ', 0, pal.pupilVoid);
@@ -985,7 +1001,6 @@ export const TEMPLATES = [
               const collarette = Math.exp(-Math.pow((rn - 0.30) / 0.18, 2));
               const limbal = 1.0 - 0.70 * smoothstep(0.78, 1.0, rn);
 
-              // Cap iris luminance at 0.85 so Classic charset never forms a bright '@' ring around the pupil
               const lum = clamp((0.28 + fibers * 0.38 + collarette * 0.24) * limbal * lidShadow, 0.14, 0.85);
               let rgb;
               if (rn > 0.78) {
@@ -1002,7 +1017,7 @@ export const TEMPLATES = [
               continue;
             }
 
-            // Sclera (white/gray curved eyeball + subtle medial caruncle, cleanly tucked inside lids)
+            // Curved white/gray sclera tucked smoothly inside the attached rims
             const cornerShade = 1.0 - 0.44 * smoothstep(0.48, 1.0, absU);
             const vertShade = 1.0 - 0.24 * smoothstep(0.26, 0.62, Math.abs(ey));
             const scleraVal = clamp(0.90 * cornerShade * vertShade * lidShadow, 0.22, 0.92);
@@ -1012,65 +1027,25 @@ export const TEMPLATES = [
             }
             rgb = scaleRgb(rgb, eyeAlpha);
             const ch = rampChar(state.charset, clamp(scleraVal * 0.80, 0.16, 0.84));
-            const nearRimEdge = lidDistBot < pixelStepY * 1.15 || lidDistTop < pixelStepY * 1.0;
-            putCell(buf, x, y, ch, nearRimEdge ? 1 : scleraVal > 0.64 ? 3 : 2, rgb);
+            const touchingRim = y === topRimY + 1 || y === botRimY - 1;
+            putCell(buf, x, y, ch, touchingRim ? 1 : scleraVal > 0.64 ? 3 : 2, rgb);
             continue;
           }
 
-          // Outside open aperture: attached continuous eyelid rim, crease, and soft skin surround (no floating lashes)
+          // Continuous warm orbital skin surround (no detached top/bottom bars or floating crease gaps)
           if (rimZoomFade <= 0.02) continue;
 
-          const rimThickTop = pixelStepY * 1.18;
-          const rimThickBot = pixelStepY * 0.95;
-
-          if (inHoriz) {
-            // Upper lash line tightly attached to yTop (thickened dark lash fullness, no detached strokes)
-            if (ey <= yTop && ey >= yTop - rimThickTop) {
-              const rimAlpha = eyeAlpha * rimZoomFade * (1.0 - 0.35 * smoothstep(0.82, 1.0, absU));
-              const ch = openness < 0.16 ? '=' : absU > 0.76 ? '-' : '=';
-              putCell(buf, x, y, ch, 1, scaleRgb(pal.lidRim, rimAlpha * 1.35));
-              continue;
-            }
-
-            // Attached soft upper lash-root shadow right against the rim (zero gap, no floating slashes)
-            if (openness > 0.22 && absU < 0.86 && ey < yTop - rimThickTop && ey >= yTop - rimThickTop - pixelStepY * 0.85) {
-              const lashAlpha = eyeAlpha * rimZoomFade * (1.0 - smoothstep(0.68, 0.86, absU));
-              putCell(buf, x, y, '-', 0, scaleRgb(pal.lidRim, lashAlpha * 1.15));
-              continue;
-            }
-
-            // Lower eyelid contour tightly attached to yBot
-            if (ey >= yBot && ey <= yBot + rimThickBot) {
-              const rimAlpha = eyeAlpha * rimZoomFade * (1.0 - 0.35 * smoothstep(0.82, 1.0, absU));
-              const ch = openness < 0.16 ? '-' : absU > 0.74 ? '-' : '_';
-              putCell(buf, x, y, ch, 1, scaleRgb(pal.skinDark, rimAlpha * 1.15));
-              continue;
-            }
-          }
-
-          // Restrained warm skin & sculpted eyelid crease fading smoothly at preview edges
           const vig = Math.hypot(vx / 1.58, vy / 1.10);
           const edgeFade = (1.0 - smoothstep(0.66, 1.08, vig)) * rimZoomFade;
           if (edgeFade * eyeAlpha < 0.08) continue;
 
-          const uCrease = ex / 1.22;
-          const creaseArch = Math.max(0, 1.0 - uCrease * uCrease);
-          const yCrease = -Math.pow(creaseArch, 0.72) * (0.74 - 0.04 * uCrease) - 0.06 * (1.0 - openness);
-          const creaseDist = Math.abs(ey - yCrease);
-          const onCrease = Math.abs(uCrease) < 0.92 && creaseDist < Math.max(0.045, pixelStepY * 0.85);
-
-          const lowerFoldY = Math.pow(creaseArch, 0.85) * 0.66 + 0.12;
-          const onUnderEye = Math.abs(uCrease) < 0.84 && Math.abs(ey - lowerFoldY) < Math.max(0.042, pixelStepY * 0.80);
-
           const orbital = Math.exp(-Math.pow(ex / 1.05, 2) - Math.pow((ey + 0.05) / 0.72, 2));
+          // Subtle continuous crease shadow blended right into the skin directly above upper rim
+          const rimProx = inHoriz && y === topRimY - 1 && openness > 0.2 ? 0.72 : 1.0;
           const grain = 0.045 * Math.sin(x * 1.9 + y * 2.7);
-          const skinShade = clamp((0.26 + orbital * 0.46 - ey * 0.12 + grain) * edgeFade, 0.05, 0.82);
+          const skinShade = clamp((0.26 + orbital * 0.46 - ey * 0.12 + grain) * edgeFade * rimProx, 0.05, 0.82);
 
-          if (onCrease) {
-            putCell(buf, x, y, creaseDist < 0.024 ? '~' : '-', 0, scaleRgb(pal.skinDark, eyeAlpha * edgeFade));
-          } else if (onUnderEye) {
-            putCell(buf, x, y, '.', 0, scaleRgb(pal.skinDark, eyeAlpha * edgeFade * 0.95));
-          } else if (skinShade * eyeAlpha > 0.10) {
+          if (skinShade * eyeAlpha > 0.10) {
             const skinCol =
               skinShade > 0.48
                 ? lerpRgb(pal.skinMid, pal.skinHi, (skinShade - 0.48) / 0.34)
