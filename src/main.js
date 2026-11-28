@@ -2,6 +2,7 @@ import { createAsciiBackground } from './background.js';
 import { createSidePanel } from './panel.js';
 import { matchPrompt, getSceneById } from './matcher.js';
 import { mountPreview, renderSingleFrameText } from './preview.js';
+import { generatePython } from './pythonGenerator.js';
 
 const bgCanvas = document.getElementById('bg-canvas');
 const form = document.getElementById('prompt-form');
@@ -14,26 +15,10 @@ const sidePanelEl = document.getElementById('side-panel');
 const background = createAsciiBackground(bgCanvas);
 background.start();
 
-// Temporary Branch-3 Python placeholder (replaced in feat/python-generator)
-function placeholderPython(scene, config) {
-  return [
-    `#!/usr/bin/env python3`,
-    `# ASCII Generation — ${scene.name} (${scene.id})`,
-    `# Full stdlib ANSI engine lands in feat/python-generator`,
-    `SPEED = ${config.speed}`,
-    `SIZE = "${config.size}"`,
-    `COLOR = "${config.color}"`,
-    `CHARSET = "${config.charset}"`,
-    `DIRECTION = "${config.direction}"`,
-    `SEED = ${config.seed}`,
-    ``,
-  ].join('\n');
-}
-
 const panel = createSidePanel(sidePanelEl, {
   resolvePrompt: matchPrompt,
   mountPreview,
-  generatePython: placeholderPython,
+  generatePython,
   onClose: () => {
     background.setPanelOpen(false);
     input.focus();
@@ -87,4 +72,5 @@ window.__ASCII_APP__ = {
   matchPrompt,
   getSceneById,
   renderSingleFrameText,
+  generatePython,
 };
