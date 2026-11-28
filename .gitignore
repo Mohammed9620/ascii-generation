@@ -1,0 +1,15 @@
+# OS & editor files
+.DS_Store
+Thumbs.db
+*.swp
+.vscode/
+.idea/
+
+# Python artifacts
+__pycache__/
+*.pyc
+*.pyo
+
+# Temporary test outputs
+tests/.tmp/
+screenshots/
